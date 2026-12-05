@@ -49,6 +49,8 @@ const stackView = (() => {
 
   function change({pop,push}) {
     const pushed=push.map(symbolName).join("");
+    if(pop===null && push.length>1 && push.every(s=>s===push[0]))
+      return "Push "+push.length+" copies of "+symbolName(push[0])+".";
     if(pop===null)return push.length?"Push "+pushed+".":"The stack stays the same.";
     if(!push.length)return "Pop "+symbolName(pop)+".";
     return "Replace "+symbolName(pop)+" with "+pushed+".";

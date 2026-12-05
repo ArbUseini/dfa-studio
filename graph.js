@@ -29,6 +29,32 @@ const graph = (() => {
   function tmLabel({read,write,move}) {
     return `${symbolName(read)} → ${symbolName(write)}, ${move}`;
   }
+  // In large machines, a single edge can keep dozens of symbols unchanged.
+  // Group them only when they also share the movement and destination.
+  function tmLines(indices) {
+    const same=new Map(), lines=[];
+    for(const i of indices) {
+      const {read,write,move}=rules[i];
+      if(read===write && symbolName(read).length===1) {
+        if(!same.has(move)) same.set(move,[]);
+        same.get(move).push(i);
+      }
+    }
+    const grouped=new Set();
+    for(const [move,ids] of same) {
+      if(ids.length<5) continue;
+      for(const id of ids) grouped.add(id);
+      const count=Math.ceil(ids.length/5);
+      for(let i=0;i<count;i++) {
+        const part=ids.slice(Math.floor(i*ids.length/count),Math.floor((i+1)*ids.length/count));
+        lines.push({text:part.map(id=>symbolName(rules[id].read)).join(","),part});
+      }
+      lines.push({text:`→ same, ${move}`,movement:ids[0]});
+      for(const line of lines.slice(-count-1)) line.key=ids[0];
+    }
+    for(const id of indices) if(!grouped.has(id)) lines.push({text:tmLabel(rules[id]),id});
+    return lines;
+  }
   function add(parent,tag,attrs) {
     const e = document.createElementNS(namespace, tag);
     for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
@@ -54,6 +80,23 @@ const graph = (() => {
     if(rule!=null) {
       t.setAttribute("class","rule");
       t.id="rule"+rule;
+    }
+    return t;
+  }
+  function ruleLabel(g,x,y,{text,id,part,key,movement}) {
+    const row=label(g,x,y,text,id);
+    if(key==null) return;
+    row.setAttribute("class","rule");
+    if(movement!=null) row.id="keep"+key;
+    else {
+      row.replaceChildren();
+      row.setAttribute("aria-label",part.map(i=>tmLabel(rules[i])).join(". "));
+      part.forEach((i,j)=>{
+        if(j) row.append(",");
+        const span=add(row,"tspan",{id:"rule"+i,"data-keep":"keep"+key});
+        span.textContent=symbolName(rules[i].read);
+        add(span,"title",{}).textContent=tmLabel(rules[i]);
+      });
     }
   }
   function edgePainter(root) {
@@ -102,24 +145,25 @@ const graph = (() => {
     return groups;
   }
 
-  // Arrange a three-state pushdown automaton in a row, with a separate
+  // Arrange a short pushdown automaton in a row, with a separate
   // line per stack action and enough space for variable-length pushes.
   function linearPda(machine) {
-    if(machine.size!==3 || start!==0 || machine.end!==2 ||
+    const last=machine.size-1;
+    if(last<2 || last>3 || start!==0 || machine.end!==last ||
        rules.some(({from,to})=>to!==from && to!==from+1)) return null;
     const groups=ruleGroups(machine);
-    if(!groups[0].has(1) || !groups[1].has(2)) return null;
+    const links=groups.slice(0,last).map((group,i)=>group.get(i+1));
+    if(links.some(ids=>!ids)) return null;
     const names=rules.map(pdaLabel);
     const loops=groups.map((group,i)=>group.get(i) || []);
-    const links=[groups[0].get(1),groups[1].get(2)];
     const textWidth=ids=>Math.max(0,...ids.map(i=>12*names[i].replace(/[^\x00-\xffε→⊥]/gu,"mm").length));
     const widths=loops.map(textWidth);
     const centers=[Math.max(94,widths[0]/2+12)];
     links.forEach((ids,i)=>{
-      centers.push(centers[i]+Math.max(190,textWidth(ids)+90,(widths[i]+widths[i+1])/2+24));
+      centers.push(centers[i]+Math.max(last===2?190:170,textWidth(ids)+78,(widths[i]+widths[i+1])/2+24));
     });
     const left=Math.min(0,...centers.map((c,i)=>c-widths[i]/2-12));
-    const right=Math.max(centers[2]+52,...centers.map((c,i)=>c+widths[i]/2+12));
+    const right=Math.max(centers[last]+52,...centers.map((c,i)=>c+widths[i]/2+12));
     const maxLoop=Math.max(...loops.map(ids=>ids.length));
     const cy=maxLoop ? 116+24*(maxLoop-1) : 52;
     const below=Math.max(52,24*Math.max(...links.map(ids=>ids.length))+16);
@@ -132,7 +176,7 @@ const graph = (() => {
         const loop=edge(`e${i}_${i}`,`M${c-21} ${cy-28} C${c-54} ${cy-96} ${c+54} ${cy-96} ${c+22} ${cy-30}`,c+21,cy-28,116);
         stack(loop,loops[i],c,cy-96-24*(loops[i].length-1));
       }
-      if(i<2) {
+      if(i<last) {
         const next=centers[i+1];
         const link=edge(`e${i}_${i+1}`,`M${c+34} ${cy} H${next-36}`,next-35,cy,0);
         stack(link,links[i],(c+next)/2,cy+18);
@@ -142,37 +186,29 @@ const graph = (() => {
     return root;
   }
 
-  // Fold the marker search, rewind and final scan into separate rows.
-  // Only use this routing if all actual rules can be placed unambiguously.
-  function countedTM(machine) {
-    const k=machine.marks?.length;
-    if((k!==2 && k!==3) || machine.size!==k+4 || start!==0 ||
-      machine.end!==k+2 || machine.reject!==k+3) return null;
-    const rewind=k, verify=k+1, {end,reject}=machine;
-    const groups=ruleGroups(machine);
+  // For the small counting machines, place each edge at most once.
+  // Fall back to Graphviz if an action or state does not fit the layout.
+  function tmPainter(points,viewBox,groups) {
     const labels=rules.map(tmLabel);
-    const skip=groups[0].has(reject);
-    const points=k===3 ? [[142,225],[354,225],[566,225]] : [[142,225],[510,225]];
-    points.push([354,395],[142,130],[142,35],[460,58]);
-    const top=skip?-44:0;
-    const root=add(null,"svg",{viewBox:`0 ${top} ${k===3?630:584} ${446-top}`});
+    const root=add(null,"svg",{viewBox});
     const edge=edgePainter(root);
-    let placed=0;
     function paint(i,j,lx,ly,limit,draw,mask=0) {
       const ids=groups[i].get(j);
       if(!ids || ids.length>limit || ids.some(r=>labels[r].length>9)) return;
       const g=draw(`e${i}_${j}`);
-      if(mask) add(g,"rect",{x:lx-mask,y:ly-11,width:mask*2,height:22,fill:"white"});
+      if(mask) add(g,"rect",{x:lx-mask,y:ly-11*ids.length,width:mask*2,height:22*ids.length,fill:"white"});
       ids.forEach((id,t)=>label(g,lx,ly+(t-(ids.length-1)/2)*22,labels[id],id));
-      placed+=ids.length;
+      groups[i].delete(j);
     }
-    function straight(i,j,dx=0,dy=0) {
+    function straight(i,j,dx=0,dy=0,limit=1) {
       const [ax,ay]=points[i], [bx,by]=points[j];
       const angle=Math.atan2(by-ay,bx-ax);
       const tx=bx-29*Math.cos(angle), ty=by-29*Math.sin(angle);
-      paint(i,j,(ax+bx)/2+dx,(ay+by)/2+dy,1,
+      const mask=ay===by || (ax===bx && dx!==0) ? 0 :
+        Math.min(52,Math.ceil(11*limit*Math.abs((ax-bx)/(ay-by)))+3);
+      paint(i,j,(ax+bx)/2+dx,(ay+by)/2+dy,limit,
         id=>edge(id,`M${ax} ${ay} L${tx} ${ty}`,tx,ty,angle*180/Math.PI),
-        ax!==bx && ay!==by ? 18 : 0);
+        mask);
     }
     function loop(i,rotate,dx,dy,limit) {
       const [cx,cy]=points[i];
@@ -184,6 +220,57 @@ const graph = (() => {
         return g;
       });
     }
+    function finish() {
+      if(groups.some(g=>g.size) || tm.size!==points.length) return null;
+      points.forEach(([cx,cy],i)=>node(root,i,cx,cy,28,i===tm.end));
+      return root;
+    }
+    return {edge,paint,loop,straight,finish};
+  }
+
+  // Place two independent scan phases above and below their shared rewind.
+  function sumTM(machine,groups) {
+    const a=machine.size-7,b=a+1,seek=a+2,back=a+3,verify=a+4;
+    const {end,reject}=machine;
+    const points=a ? [[500,44],[315,96],[315,394],[552,240],[315,240],[87,240],[87,96],[653,120]]
+      : [[335,84],[335,390],[575,234],[335,234],[95,234],[95,84],[575,84]];
+    const {edge,loop,straight,finish}=tmPainter(points,`0 0 ${a?690:652} 437`,groups);
+    if(a) {
+      edge("start","M409 44H470",471,44,0);
+      straight(0,seek,-6,-23);
+      straight(0,reject);
+    } else {
+      edge("start","M335 4V54",335,55,90);
+      straight(a,end,0,-16);
+      straight(a,verify);
+    }
+    straight(a,seek,a?-29:0,a?-18:0,2);
+    straight(b,seek);
+    straight(b,verify);
+    straight(seek,back,0,-16);
+    straight(seek,reject);
+    straight(back,a,a?-56:0);
+    straight(back,b);
+    straight(verify,end);
+    loop(seek,-18,15,112,3);
+    loop(back,90,-126,0,3);
+    loop(verify,18,-15,90,1);
+    return finish();
+  }
+
+  // Both equal counts and a two-for-one count use the same search chain.
+  function countedTM(machine) {
+    const k=machine.size-4;
+    if(!machine.marks?.length || start!==0 || machine.end!==k+2 || machine.reject!==k+3) return null;
+    const groups=ruleGroups(machine);
+    if(machine.family==="sum" && (k===3 || k===4) && groups[0].has(k-1)) return sumTM(machine,groups);
+    if(k!==2 && k!==3) return null;
+    const rewind=k, verify=k+1, {end,reject}=machine;
+    const skip=groups[0].has(reject);
+    const points=k===3 ? [[142,225],[354,225],[566,225]] : [[142,225],[510,225]];
+    points.push([354,395],[142,130],[142,35],[460,58]);
+    const top=skip?-44:0;
+    const {edge,paint,loop,straight,finish}=tmPainter(points,`0 ${top} ${k===3?630:584} ${446-top}`,groups);
     edge("start","M48 225H112",113,225,0);
     for(let i=1;i<k;i++) {
       straight(i-1,i,0,-16);
@@ -204,9 +291,7 @@ const graph = (() => {
       paint(0,end,57,130,1,id=>edge(id,
         "M122 206 C34 165 34 95 115 50",117,49,-29),12);
     }
-    if(placed!==rules.length) return null;
-    points.forEach(([cx,cy],i)=>node(root,i,cx,cy,28,i===end));
-    return root;
+    return finish();
   }
 
   // A starred two-way choice followed by a chain fits on two rows.
@@ -267,14 +352,14 @@ const graph = (() => {
       });
       targets.forEach((symbols,to) => {
         const id = `e${from}_${to}`;
-        const lines=[];
-        if(groups) symbols.forEach(index=>lines.push(tm ? tmLabel(rules[index]) : pdaLabel(rules[index])));
-        else for (let j=0; j<symbols.length; j+=5) lines.push(symbols.slice(j,j+5).join(", "));
-        labels.set(id,{lines,ids:groups ? symbols : []});
+        const lines=tm ? tmLines(symbols) : [];
+        if(groups && !tm) symbols.forEach(id=>lines.push({text:pdaLabel(rules[id]),id}));
+        if(!groups) for (let j=0; j<symbols.length; j+=5) lines.push({text:symbols.slice(j,j+5).join(", ")});
+        labels.set(id,lines);
         // Only emit sizes into the layout engine. Insert all user text into
         // the finished SVG as text nodes so it cannot become DOT or XML.
         const wide = groups ? /[^\x00-\xffε→⊥□]/gu : /[^\x00-\xff]/gu;
-        const space = lines.map(s=>"m".repeat(1+s.replace(wide,"mm").length)).join("\\n");
+        const space = lines.map(s=>"m".repeat(1+s.text.replace(wide,"mm").length)).join("\\n");
         dot.push(`${prefix}${from} -> ${prefix}${to} [id="${id}", label="${space}"]`);
       });
     });
@@ -296,10 +381,10 @@ const graph = (() => {
           group.replaceChildren();
           node(group,i,cx,cy,rx,f);
         });
-        for (const [id,{lines,ids}] of labels) {
+        for (const [id,lines] of labels) {
           const g=root.querySelector("#"+id);
           g.querySelectorAll("text").forEach((t,j)=>{
-            label(g,Number(t.getAttribute("x")),Number(t.getAttribute("y"))-6,lines[j],ids[j]);
+            ruleLabel(g,Number(t.getAttribute("x")),Number(t.getAttribute("y"))-6,lines[j]);
             t.remove();
           });
         }
@@ -345,7 +430,7 @@ const graph = (() => {
       .state.rejecting.active circle:first-of-type{fill:#f8d7d7}
       .edge.active path{stroke:#d35c05;stroke-width:3}
       .edge.active polygon{fill:#d35c05;stroke:#d35c05}
-      .edge.active text:not(.rule),.edge.active text.rule.active{fill:#a33c00;font-weight:700}`;
+      .edge.active text:not(.rule),.edge.active text.rule.active,.edge.active tspan.active{fill:#a33c00;font-weight:700}`;
     panel.replaceChildren(svg);
     message.textContent="";
     el("download").disabled=false;
@@ -390,10 +475,14 @@ const graph = (() => {
     svg.querySelectorAll(".active").forEach(item=>item.classList.remove("active"));
     for(const i of states) svg.querySelector("#"+prefix+i)?.classList.add("active");
     for(const [from,to] of edges) svg.querySelector(`#e${from}_${to}`)?.classList.add("active");
-    if(rule!=null) svg.querySelector("#rule"+rule)?.classList.add("active");
+    if(rule!=null) {
+      const t=svg.querySelector("#rule"+rule);
+      t?.classList.add("active");
+      if(t?.dataset.keep) svg.querySelector("#"+t.dataset.keep)?.classList.add("active");
+    }
     // Focus the selected states when panned or zoomed in. Keep the existing
     // scale unless the selection itself is larger than the viewport.
-    const bounds=Array.from(svg.querySelectorAll(states.length?".state.active, text.rule.active":".edge.active"),
+    const bounds=Array.from(svg.querySelectorAll(states.length?".state.active, text.rule.active, tspan.active":".edge.active"),
       item=>item.getBoundingClientRect());
     const area=panel.getBoundingClientRect();
     if(!bounds.length || area.width<32 || area.height<32) return;

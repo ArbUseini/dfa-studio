@@ -79,8 +79,31 @@ function resetTest() {
   select(null); tested=false;
   stackView.clear();
   tapeView.clear();
+  $("calculation").hidden=true;
   $("verdict").replaceChildren(); $("trace").replaceChildren();
   $("testHint").textContent=mode==="tm"?"Test a string to see the tape. Leave blank for ε.":"Leave blank to test the empty string (ε).";
+}
+function showCalculation(pattern,text) {
+  const panel=$("calculation");
+  const result=Pattern.explain(Pattern.parse(pattern),text,Number($("one").value));
+  if(!result)return;
+  panel.hidden=false;
+  panel.replaceChildren();
+  if(result.problem) {panel.textContent=result.problem;return;}
+  const vars=document.createElement("code");
+  vars.textContent=result.assignments.join(" · ");
+  panel.append(vars);
+  for(const {symbol,formula,expected,actual} of result.equations) {
+    const row=document.createElement("div"),math=document.createElement("code");
+    math.textContent=formula;
+    row.append(symbol+" count",math);
+    panel.append(row);
+    if(actual!==expected) {
+      const warning=document.createElement("p");
+      warning.textContent="Expected "+expected+", found "+actual+".";
+      panel.append(warning);
+    }
+  }
 }
 function testWord() {
   resetTest();
@@ -91,8 +114,12 @@ function testWord() {
     return;
   }
   tested=true;
-  if(tm) {tapeView.test(tm,word.value);return;}
-  if(pda) {stackView.test(pda,word.value);return;}
+  if(tm || pda) {
+    if(tm)tapeView.test(tm,word.value);
+    else stackView.test(pda,word.value);
+    if(!$("counts").hidden)showCalculation(built,word.value);
+    return;
+  }
   const columns=new Map(dfa.alphabet.map((symbol,n)=>[symbol,n]));
   function visit(q,prev,step) {
     const btn=document.createElement("button");
@@ -129,15 +156,21 @@ function testWord() {
 
 function generate(run=false, force=true) {
   clearTimeout(debounce);
-  // Promote matched counts to the least powerful supported machine. Keep
-  // a manually chosen TM even when two blocks would also fit a PDA.
+  // Prefer a PDA whenever the stack can represent the pattern. In
+  // particular three blocks may express a sum, not a three-way equality.
   let target=mode;
   const unescaped=expr.value.replace(/\\./gu,"");
-  if(mode==="dfa" && (/\^\s*\{?\s*[a-z]|[ⁿᵐ]|->|→/u.test(unescaped))) target="pda";
+  if(mode==="dfa" && (/\^\s*[(\da-z{]|[ⁿᵐ]|->|→/u.test(unescaped))) target="pda";
+  let candidate;
   if(target==="pda" && !/→|->/u.test(expr.value)) {
     try {
-      if(TM.counted(expr.value).marks.length>=3)target="tm";
-    } catch { /* The PDA compiler handles other count patterns. */ }
+      candidate=PDA.compile(expr.value,$("one").value==="1");
+    } catch {
+      try {
+        TM.counted(expr.value,$("one").value==="1");
+        target="tm";
+      } catch { /* Let the PDA compiler report the input error. */ }
+    }
   }
   if(target!==mode) {
     const focus=expr===document.activeElement;
@@ -158,18 +191,18 @@ function generate(run=false, force=true) {
   $("syntax").hidden=mode==="dfa";
   if(mode==="pda") $("syntax").textContent=grammar?
     "Use A–Z for variables, | for alternatives and ε for the empty string. The first rule defines the start variable. Put each rule on a new line.":
-    "Use the same exponent for matching counts, or enter a grammar like S → aSb | ε.";
+    "Use n and m for counts. Group sums and multiples like c^(n+m) or b^(2n). You can also enter a grammar.";
   if(mode==="tm") {
     $("inputTitle").textContent=program?"Machine rules":"Language";
     $("syntax").textContent=program?
       "Start at q0. Write one rule per line, like q0 a → q1 X R. End in accept or reject. Use □ for blank.":
-      "Match 2–12 distinct symbols in order using the same count. For your own rules, try a program from Examples.";
+      "Use sums and multiples like c^(2n+m). Give each variable a block of its own, like a^n or b^m.";
     $("pattern").rows=program?5:2;
   }
   if(built.trim() || force) {
     try {
       if(mode==="tm") tm=program?TM.program(built):TM.counted(built,$("one").value==="1");
-      else if(mode==="pda") pda=grammar?Grammar.compile(built):PDA.compile(built,$("one").value==="1");
+      else if(mode==="pda") pda=grammar?Grammar.compile(built):candidate??PDA.compile(built,$("one").value==="1");
       else {
         construction=stage?DFA.explain(built,extra):null;
         dfa=construction?(min.checked?construction.minimal:construction.dfa):DFA.compile(built,min.checked,extra);
@@ -232,8 +265,13 @@ function displayView() {
   }
   $("count").textContent=n===1?"1 state":n+" states";
 }
+const arithmeticPresets=[
+  ["Sum of two counts","a^nb^mc^(n+m)","aabccc"],
+  ["Twice as many b’s","a^nb^(2n)","aabbbb"]
+];
 const pdaPresets=[
   ["Equal counts", "a^nb^n", "aabb"],
+  ...arithmeticPresets,
   ["A separator in the middle", "a^ncb^n", "aacbb"],
   ["Nested pairs", "a^nb^mc^md^n", "abbbcccd"],
   ["Equal counts as a grammar", "S → aSb | ε", "aabb"],
@@ -242,6 +280,7 @@ const pdaPresets=[
 ];
 const tmPresets=[
   ["Three equal counts","a^nb^nc^n","aabbcc"],
+  ...arithmeticPresets,
   ["Two equal counts","0^n1^n","000111"],
   ["Four equal counts","a^nb^nc^nd^n","aabbccdd"],
   ["Program · Flip each bit","input 0 1\nq0 0 → q0 1 R\nq0 1 → q0 0 R\nq0 □ → accept □ S","10110"],

@@ -1,59 +1,54 @@
 (() => {
   "use strict";
 
-  // A repeated count requires a stack marker. Its second occurrence must
-  // close the most recently opened pair of blocks.
-  function parse(expression) {
-    if ([...expression].length > 256) {
-      throw new RangeError("Shorten the pattern to 256 characters or fewer.");
-    }
-    let source = expression.replace(/\s/gu, "").replace(/[ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ]/gu, c => "^" + c.normalize("NFKC"));
-    while (source.startsWith("(") && source.endsWith(")")) source = source.slice(1, -1);
-    if (!source) throw new SyntaxError("Enter a pattern such as a^nb^n.");
-    const blocks = [];
+  // Each pair consumes k opening symbols and j closing symbols per
+  // unit of its variable. Close pairs in reverse order within each sum.
+  function phasesFor(blocks) {
     const counts = new Map();
-    const token = /([\p{L}\p{Nd}])(?:\^(?:\{([a-z])\}|([a-z])))?/uy;
-    while (token.lastIndex < source.length) {
-      const at = source.slice(token.lastIndex);
-      if (at.startsWith("^")) {
-        throw new SyntaxError("Use a single lowercase count after a symbol, as in a^n or a^{n}.");
+    blocks.forEach(({ terms }, i) => {
+      for (const { variable, coefficient } of terms) {
+        const count = counts.get(variable);
+        if (!count) counts.set(variable, { first: i });
+        else if (count.last === undefined) {
+          count.last = i;
+          count.weight = coefficient;
+        } else {
+          throw new SyntaxError("Count “" + variable + "” occurs more than twice. This PDA converter supports pairs or single occurrences.");
+        }
       }
-      if (/^[()]/u.test(at)) {
-        throw new SyntaxError("Parentheses may enclose the entire pattern. Each exponent must follow a single symbol.");
-      }
-      if (/^[⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(at)) {
-        throw new SyntaxError("For a fixed number of repetitions, write out the symbols, as in aa for a².");
-      }
-      if (/^\p{Lm}/u.test(at)) {
-        throw new SyntaxError("Write exponents with ^, as in a^nb^n.");
-      }
-      const match = token.exec(source);
-      if (!match || match[1] === "ε") {
-        throw new SyntaxError("“" + [...at][0] + "” is unsupported here. Use letters or digits with optional counts.");
-      }
-      const variable = match[2] || match[3];
-      blocks.push({ symbol: match[1], variable });
-      if (variable) counts.set(variable, (counts.get(variable) || 0) + 1);
-      if (blocks.length > 64) throw new RangeError("Use no more than 64 fixed or counted symbols.");
-    }
+    });
+
     const open = [];
-    for (const { variable } of blocks) {
-      if (!variable || counts.get(variable) === 1) continue;
-      if (counts.get(variable) > 2) {
-        throw new SyntaxError("Count “" + variable + "” occurs more than twice. This converter supports pairs or single occurrences.");
+    const phases = [];
+    blocks.forEach(({ symbol, constant, terms }, i) => {
+      const closes = [];
+      while (open.length && counts.get(open[open.length - 1]).last === i) {
+        closes.push(open.pop());
       }
-      if (!open.includes(variable)) open.push(variable);
-      else if (open.pop() !== variable) {
+      if (open.some(v => counts.get(v).last === i)) {
         throw new SyntaxError("These count pairs cross. Nest them as in a^nb^mc^md^n or place them in sequence as in a^nb^nc^md^m.");
       }
-    }
-    return { blocks, counts };
+      if (closes.length) phases.push({ symbol, closes, width: 1 });
+      if (constant) phases.push({ symbol, fixed: true, width: constant });
+      // Opening the pair with the latest closing block first also handles
+      // a^(n+m)b^nc^m: push m markers below the n markers.
+      const starts = terms.filter(t => counts.get(t.variable).first === i);
+      starts.sort((a, b) => (counts.get(b.variable).last ?? i) - (counts.get(a.variable).last ?? i));
+      for (const { variable, coefficient } of starts) {
+        const { weight } = counts.get(variable);
+        if (weight) open.push(variable);
+        phases.push({ symbol, variable, weight, width: coefficient });
+      }
+    });
+    return phases;
   }
 
   function compile(expression, minOne = false) {
-    const { blocks, counts } = parse(expression);
+    const blocks = globalThis.Pattern.parse(expression);
+    const phases = phasesFor(blocks);
     const bottom = "⊥";
-    const end = blocks.length;
+    const end = phases.reduce((n, phase) => n + phase.width, 0);
+    if (end >= 128) throw new RangeError("This PDA needs more than 128 states. Use fewer blocks or smaller coefficients.");
     const rules = [];
     const alphabet = [...new Set(blocks.map(b => b.symbol))]
       .sort((a, b) => a.codePointAt(0) - b.codePointAt(0));
@@ -72,34 +67,36 @@
       rules.push({ from, to, read, pop, push });
     }
 
-    // State i processes block i. Each pair has its own stack marker, so
-    // surplus pushes can never be popped by another pair. The final move
-    // requires the bottom marker and thus enforces every equality.
-    blocks.forEach(({ symbol, variable }, i) => {
-      const finish = i + 1 === end ? bottom : null;
-      if (!variable) {
-        rule(i, i + 1, symbol, finish);
-      } else if (counts.get(variable) === 1) {
-        rule(i, i, symbol);
-        rule(i, i + 1, minOne ? symbol : null, finish);
+    // Every phase runs from state q to q + width. The final move pops
+    // the bottom marker so no pair can leave unmatched symbols.
+    let q = 0;
+    phases.forEach(({symbol, width, variable, weight, closes, fixed}, i) => {
+      const next = q + width;
+      const finish = next === end ? bottom : null;
+      // A coefficient k uses k-1 intermediate states. A partial group
+      // cannot return to the loop or advance to another phase.
+      for (let s = q; s < next - 1; s++) rule(s, s + 1, symbol);
+      const last = next - 1;
+      if (fixed) {
+        rule(last, next, symbol, finish);
+      } else if (closes) {
+        // In a sum of closing terms the stack determines which to pop.
+        for (const v of closes) rule(q, q, symbol, markers[v]);
+        rule(q, next, null, finish);
       } else {
-        if (markers[variable] !== undefined) {
-          rule(i, i, symbol, markers[variable]);
-          rule(i, i + 1, null, finish);
+        if (weight) markers[variable] = newMarker(symbol, variable);
+        const push = weight ? Array(weight).fill(markers[variable]) : [];
+        rule(last, q, symbol, null, push);
+        if (!minOne) rule(q, next, null, finish);
+        else if (weight && phases[i + 1].closes?.[0] === variable) {
+          // Popping the first marker on exit proves this count is positive.
+          rule(q, next, phases[i + 1].symbol, markers[variable]);
         } else {
-          const marker = newMarker(symbol, variable);
-          markers[variable] = marker;
-          rule(i, i, symbol, null, [marker]);
-          if (!minOne) rule(i, i + 1, null);
-          else if (blocks[i + 1].variable === variable) {
-            // Consuming the first closing symbol guarantees a positive count.
-            rule(i, i + 1, blocks[i + 1].symbol, marker);
-          } else {
-            // Consume at least one opening symbol before entering inner blocks.
-            rule(i, i + 1, symbol, null, [marker]);
-          }
+          // Exit while consuming the last symbol of a complete group.
+          rule(last, next, symbol, finish, push);
         }
       }
+      q = next;
     });
     return { start: 0, end, size: end + 1, alphabet, rules, bottom, markers };
   }
@@ -201,6 +198,10 @@
         blocked = false;
         const nextPos = read === null ? position : position + 1;
         let next = pop === null ? stack : stack.tail;
+        // A counted pair requires one more input symbol per marker.
+        // Keep small unsuccessful paths for the trace, but skip excessive
+        // pushes that cannot possibly finish in a 512-symbol test string.
+        if (machine.markers && next.depth + push.length > 513) continue;
         if (next.depth + push.length > (rejected ? 512 : maxDepth) ||
             stacks.size + push.length > 100000) {
           truncated = true;

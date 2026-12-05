@@ -4,35 +4,41 @@
   const blank = "□";
   const name = id => "q" + String(id).replace(/\d/g, d => "₀₁₂₃₄₅₆₇₈₉"[d]);
 
-  function blocks(expression) {
-    if ([...expression].length > 256) throw new RangeError("Use at most 256 characters in a pattern.");
-    let source = expression.replace(/\s/gu, "").replace(/[ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻ]/gu, c => "^" + c.normalize("NFKC"));
-    while (source.startsWith("(") && source.endsWith(")")) source = source.slice(1, -1);
-    const token = /([\p{L}\p{Nd}])\^(?:\{([a-z])\}|([a-z]))/uy;
-    const alphabet = [];
-    let variable;
-    while (token.lastIndex < source.length) {
-      const match = token.exec(source);
-      if (!match || match[1] === "ε") {
-        throw new SyntaxError("Give each letter or digit a count, as in a^nb^nc^n or aⁿbⁿcⁿ.");
-      }
-      const [, symbol, braced, plain] = match;
-      const count = braced || plain;
-      if (variable && count !== variable) throw new SyntaxError("Use the same count on every block.");
-      if (alphabet.includes(symbol)) throw new SyntaxError("Use distinct symbols for each block.");
-      variable = count;
-      alphabet.push(symbol);
-    }
-    if (alphabet.length < 2) throw new SyntaxError("Enter at least two counted blocks, as in a^nb^n.");
-    if (alphabet.length > 12) throw new RangeError("Use at most 12 counted blocks.");
-    return alphabet;
-  }
-
   function counted(expression, minOne = false) {
-    const alphabet = blocks(expression);
+    const blocks = Pattern.parse(expression);
+    const alphabet = blocks.map(b => b.symbol);
+    if (alphabet.length < 2) throw new SyntaxError("Enter at least two blocks, as in a^nb^n.");
+    if (alphabet.length > 12) throw new RangeError("Use at most 12 counted or fixed blocks.");
+    if (new Set(alphabet).size !== alphabet.length) throw new SyntaxError("Use distinct symbols for each block.");
     // Keep work symbols disjoint from the input, including uppercase inputs.
     const markers = [..."XYZABCDEFGHIJKLMNOPQRSTUVW"].filter(c => !alphabet.includes(c));
     const marks = alphabet.map((symbol, i) => ({ symbol, marker: markers[i] }));
+    const sameCount = blocks.every(b => !b.constant && b.terms.length === 1 &&
+      b.terms[0].coefficient === 1 && b.terms[0].variable === blocks[0].terms[0].variable);
+    if (sameCount) return equal(alphabet, marks, minOne);
+
+    const anchors = new Map();
+    blocks.forEach(({ terms }, i) => {
+      if (terms.length === 1 && !anchors.has(terms[0].variable)) anchors.set(terms[0].variable, i);
+    });
+    for (const block of blocks) {
+      for (const { variable } of block.terms) {
+        if (!anchors.has(variable)) {
+          throw new SyntaxError("Count “" + variable + "” needs a block using that variable alone, as in a^" + variable + ".");
+        }
+      }
+    }
+    const last = blocks.length - 1;
+    // Special case for a final weighted sum of the independent prefix counts.
+    if (anchors.size === last && blocks[last].terms.length === last &&
+        blocks.every((b, i) => !b.constant && (i === last ||
+          (b.terms.length === 1 && anchors.get(b.terms[0].variable) === i)))) {
+      return sum(blocks, marks, minOne);
+    }
+    return linear(blocks, marks, anchors, minOne);
+  }
+
+  function equal(alphabet, marks, minOne) {
     const back = marks.length;
     const scan = back + 1;
     const end = back + 2;
@@ -71,6 +77,196 @@
     for (const { marker } of marks.slice(1)) rule(scan, scan, marker, "R");
     rule(scan, end, blank, "S");
     return { start: 0, end, reject, size, rules, blank, alphabet, names, labels, marks };
+  }
+
+  function builder(marks, family) {
+    const labels = [];
+    const rules = [];
+    function state(label) {
+      if (labels.length >= 64) throw new RangeError("This pattern needs over 64 nonhalting states. Use smaller counts or fewer blocks.");
+      return labels.push(label) - 1;
+    }
+    function rule(from, to, read, move, write = read) {
+      if (rules.length >= 512) throw new RangeError("This pattern needs over 512 rules. Use fewer blocks.");
+      rules.push({ from, to, read, write, move });
+    }
+    function finish() {
+      const end = labels.push("Halt and accept.") - 1;
+      const reject = labels.push("Halt and reject.") - 1;
+      const size = labels.length;
+      for (const r of rules) {
+        if (r.to === "accept") r.to = end;
+        if (r.to === "reject") r.to = reject;
+      }
+      const names = labels.map((_, i) => name(i));
+      const alphabet = marks.map(m => m.symbol);
+      return { start: 0, end, reject, size, rules, blank, alphabet, names, labels, marks, family };
+    }
+    return { state, rule, finish };
+  }
+
+  // Take one group from an input block, then its contribution from the
+  // last block. The nearest marked input symbol tells the return scan
+  // which phase to resume. Phases only advance, enforcing block order.
+  function sum(blocks, marks, minOne) {
+    const { state, rule, finish } = builder(marks, "sum");
+    const sources = marks.slice(0, -1);
+    const last = sources.length;
+    const target = marks[last];
+    const positiveStart = minOne && last > 1;
+    if (positiveStart) state("Require the first " + sources[0].symbol + " to start a positive count.");
+    const phases = sources.map(({ symbol }, i) => {
+      const count = blocks[i].terms[0].coefficient;
+      const action = count === 1 ? "Mark the next " + symbol : "Start a group of " + count + " " + symbol + " symbols";
+      return state(action + " or advance to the next block.");
+    });
+    const wanted = new Map(blocks[last].terms.map(t => [t.variable, t.coefficient]));
+    const searches = new Map();
+    const needed = sources.map(({ symbol }, i) => {
+      const { variable, coefficient } = blocks[i].terms[0];
+      const count = wanted.get(variable);
+      if (!searches.has(count)) {
+        searches.set(count, Array.from({ length: count }, (_, k) =>
+          state(count === 1 ? "Find the next " + target.symbol + " and mark it " + target.marker + "." :
+            "Mark " + target.symbol + " number " + (k + 1) + " of " + count + " for this group.")));
+      }
+      let next = searches.get(count)[0];
+      for (let k = coefficient; k > 1; k--) {
+        const more = state("Mark " + symbol + " " + k + " of " + coefficient + " for this group.");
+        rule(more, next, symbol, "R", marks[i].marker);
+        next = more;
+      }
+      return next;
+    });
+    const back = state("Return to the most recent marked source symbol and resume its block.");
+    const scan = state("Check that every remaining symbol is a marked " + target.symbol + ".");
+
+    if (positiveStart) rule(0, needed[0], sources[0].symbol, "R", sources[0].marker);
+    rule(0, minOne ? "reject" : "accept", blank, "S");
+    sources.forEach(({ symbol, marker }, i) => {
+      for (let j = i; j < last && (!minOne || j <= i + 1); j++) {
+        rule(phases[i], needed[j], sources[j].symbol, "R", sources[j].marker);
+      }
+      if (!minOne || i === last - 1) rule(phases[i], scan, target.marker, "R");
+      rule(back, back, symbol, "L");
+      rule(back, phases[i], marker, "R");
+    });
+    for (const chain of searches.values()) {
+      for (const { symbol } of sources) rule(chain[0], chain[0], symbol, "R");
+      rule(chain[0], chain[0], target.marker, "R");
+      chain.forEach((id, k) => {
+        const next = chain[k + 1] ?? back;
+        rule(id, next, target.symbol, next === back ? "L" : "R", target.marker);
+        rule(id, "reject", blank, "S");
+      });
+    }
+    rule(back, back, target.marker, "L");
+    rule(scan, scan, target.marker, "R");
+    rule(scan, "accept", blank, "S");
+    return finish();
+  }
+
+  // One round for variable v crosses out its coefficient in every block
+  // that mentions v. A single-variable block tells the machine whether
+  // another such round is required, including when a sum comes first.
+  function linear(blocks, marks, anchors, minOne) {
+    const { state, rule, finish } = builder(marks, "linear");
+    const byVar = new Map();
+    blocks.forEach((block, i) => {
+      for (const { variable, coefficient } of block.terms) {
+        if (!byVar.has(variable)) byVar.set(variable, []);
+        byVar.get(variable).push({ i, coefficient });
+      }
+    });
+
+    // Subtract the constant offset and, for positive counts, one unit of
+    // every variable. All remaining counts can then start at zero.
+    const entries = [];
+    const passes = [];
+    const independent = new Set();
+    blocks.forEach(({ symbol, terms, constant }, i) => {
+      const base = constant + (minOne ? terms.reduce((sum, t) => sum + t.coefficient, 0) : 0);
+      const required = [];
+      for (let k = 1; k <= base; k++) {
+        required.push(state("Mark required " + symbol + " " + k + " of " + base + "."));
+      }
+      const pass = state("Check the order of the " + symbol + " block.");
+      entries.push(required[0] ?? pass);
+      passes.push(pass);
+      required.forEach((id, k) => rule(id, required[k + 1] ?? pass, symbol, "R", marks[i].marker));
+      if (!terms.length) return;
+      if (terms.length === 1 && byVar.get(terms[0].variable).length === 1) {
+        // An independent count needs only a divisibility check. Mark
+        // complete groups on the first pass to avoid repeated scans.
+        independent.add(i);
+        let next = pass;
+        for (let k = terms[0].coefficient; k > 1; k--) {
+          const more = state("Mark " + symbol + " " + k + " of " + terms[0].coefficient + ".");
+          rule(more, next, symbol, "R", marks[i].marker);
+          next = more;
+        }
+        rule(pass, next, symbol, "R", marks[i].marker);
+      } else rule(pass, pass, symbol, "R");
+    });
+
+    const back = state("Rewind to the left end of the input.");
+    passes.forEach((pass, i) => {
+      for (const { symbol } of marks.slice(i + 1)) rule(pass, entries[i + 1], symbol, "S");
+      if (i + 1 < marks.length) rule(pass, entries[i + 1], blank, "S");
+      else rule(pass, back, blank, "L");
+    });
+
+    const pick = state("Check for remaining input and choose the next count to match.");
+    const find = state("Find a single-variable block that can account for the unmarked symbols.");
+    function rewind(from, to) {
+      for (const { symbol, marker } of marks) {
+        rule(from, from, symbol, "L");
+        rule(from, from, marker, "L");
+      }
+      rule(from, to, blank, "R");
+    }
+    rewind(back, pick);
+    rule(pick, "accept", blank, "S");
+    rule(find, "reject", blank, "S");
+    const sourceAt = new Map([...anchors].map(([v, id]) => [id, v]));
+    marks.forEach(({ marker, symbol }, i) => {
+      rule(pick, pick, marker, "R");
+      rule(find, find, marker, "R");
+      if (!blocks[i].terms.length || independent.has(i)) return;
+      const variable = sourceAt.get(i);
+      if (variable === undefined) {
+        rule(pick, find, symbol, "R");
+        rule(find, find, symbol, "R");
+        return;
+      }
+      const plan = byVar.get(variable);
+      const chain = [];
+      for (const { i: block, coefficient } of plan) {
+        for (let k = 1; k <= coefficient; k++) {
+          const id = state("For " + variable + ", mark " + marks[block].symbol + " " + k + " of " + coefficient + ".");
+          chain.push({ block, id, k });
+        }
+      }
+      const earlier = plan[0].i !== i;
+      const begin = earlier ? state("Rewind to match the earlier blocks that contain " + variable + ".") : chain[0].id;
+      if (earlier) rewind(begin, chain[0].id);
+      for (const from of [pick, find]) rule(from, begin, symbol, earlier ? "L" : "S");
+
+      chain.forEach(({ block, id, k }, j) => {
+        const target = marks[block];
+        if (k === 1 && (j || earlier)) {
+          const previous = j ? chain[j - 1].block : 0;
+          for (const m of marks.slice(previous, block)) {
+            rule(id, id, m.symbol, "R");
+            rule(id, id, m.marker, "R");
+          }
+          rule(id, id, target.marker, "R");
+        }
+        const next = chain[j + 1]?.id ?? back;
+        rule(id, next, target.symbol, next === back ? "L" : "R", target.marker);
+      });
+    });
+    return finish();
   }
 
   function program(source) {
@@ -168,10 +364,14 @@
     for (;;) {
       if (state === machine.end) return result("accepted", "The machine halted in the accepting state.");
       if (state === machine.reject) {
+        if (machine.family === "linear") {
+          return result("rejected", "Unmarked symbols remain, but no single-variable block can account for them.");
+        }
         if (machine.marks.length) {
           if (!chars.length) return result("rejected", "Each block needs at least one symbol.");
           const previous = trace[trace.length - 2].state;
-          return result("rejected", "The head reached a blank before finding another “" + machine.marks[previous].symbol + "”.");
+          const index = machine.family === "sum" ? machine.marks.length - 1 : previous;
+          return result("rejected", "The head reached a blank before finding another “" + machine.marks[index].symbol + "”.");
         }
         return result("rejected", "The machine halted in the rejecting state.");
       }

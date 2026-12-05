@@ -6,16 +6,17 @@
   <title>Automata · DFA, PDA &amp; Turing machines</title>
   <meta name="description" content="Build finite automata, pushdown automata, and Turing machines. Test strings, follow the stack, and watch the tape change one move at a time.">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=5">
   <script defer src="engine.js"></script>
-  <script defer src="graph.js?v=4"></script>
+  <script defer src="graph.js?v=5"></script>
   <script defer src="steps.js"></script>
-  <script defer src="pda.js?v=4"></script>
+  <script defer src="pattern.js"></script>
+  <script defer src="pda.js?v=5"></script>
   <script defer src="grammar.js"></script>
-  <script defer src="stack.js"></script>
-  <script defer src="tm.js"></script>
+  <script defer src="stack.js?v=5"></script>
+  <script defer src="tm.js?v=5"></script>
   <script defer src="tape.js"></script>
-  <script defer src="studio.js?v=4"></script>
+  <script defer src="studio.js?v=5"></script>
 </head>
 <body>
   <main aria-label="Automata and Turing machines">
@@ -32,7 +33,7 @@
           <button class="primary" type="submit"><i data-icon="graph"></i><span id="generateLabel">Generate DFA</span></button>
         </form>
         <div id="counts" hidden>
-          <label for="one">Minimum count</label>
+          <label for="one">Minimum per variable</label>
           <div class="choose"><select id="one"><option value="0">0</option><option value="1">1</option></select></div>
         </div>
         <p class="help" id="syntax" hidden></p>
@@ -125,6 +126,7 @@
             <div class="line"><h2><i data-icon="playCircle"></i><label for="word">Test string</label></h2><span id="verdict" role="status"></span></div>
             <form class="testEntry" id="test"><input id="word" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Empty string (ε)"><button type="submit" class="secondary"><i data-icon="play"></i>Test</button></form>
             <div id="trace" aria-label="State sequence"></div>
+            <div id="calculation" aria-label="Block lengths" hidden></div>
             <p id="testHint"></p>
           </section>
           <section class="box" id="tmInfo" hidden>
