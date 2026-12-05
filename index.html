@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>DFA Studio · Regular expression to DFA</title>
+  <meta name="description" content="Convert a regular expression to a DFA. Explore the ε-NFA, subset construction and state merges, then trace test strings.">
+  <link rel="icon" href="mark.svg">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="engine.js"></script>
+  <script defer src="graph.js"></script>
+  <script defer src="steps.js"></script>
+  <script defer src="studio.js"></script>
+</head>
+<body>
+  <header>
+    <h1><img src="mark.svg" alt="" width="36" height="36">DFA Studio</h1>
+    <nav><button id="guideBtn" aria-label="Notation guide"><i data-icon="book"></i><span>Notation guide</span></button>
+      <button id="share" class="primary"><i data-icon="link"></i>Share</button></nav>
+  </header>
+  <main>
+    <section class="editor" aria-label="Expression editor">
+      <div class="box">
+        <div class="line"><h2><label for="regex">Regular expression</label></h2>
+          <div class="anchor"><button id="examplesBtn" aria-controls="examples" aria-expanded="false">Examples<i data-icon="down"></i></button>
+            <div class="popup" id="examples" hidden></div></div>
+        </div>
+        <form id="convert">
+          <div class="expression"><input id="regex" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. (a+b)*ab" aria-describedby="error"><button class="iconBtn" type="button" id="clear" aria-label="Clear expression" title="Clear expression"><i data-icon="x"></i></button></div>
+          <button class="primary" type="submit"><i data-icon="graph"></i>Generate DFA</button>
+        </form>
+        <p id="error" class="error" role="alert" hidden></p>
+      </div>
+      <div class="box operators">
+        <h2>Operators</h2>
+        <div id="keys" aria-label="Insert notation">
+          <button data-value="∪" title="Insert union"><b>∪</b><span>Union</span></button>
+          <button data-value="·" title="Insert concatenation"><b>·</b><span>Join</span></button>
+          <button data-value="*" title="Insert Kleene star"><b>*</b><span>Star</span></button>
+          <button data-value="()" title="Group selection"><b>( )</b><span>Group</span></button>
+          <button data-value="ε" title="Insert empty string"><b>ε</b><span>Empty string</span></button>
+          <button data-value="∅" title="Insert empty set"><b>∅</b><span>Empty set</span></button>
+        </div>
+      </div>
+      <div class="box settings">
+        <div class="anchor"><button id="alphabetBtn" aria-controls="alphabetPanel" aria-expanded="false">Alphabet<span id="sigma"></span><i data-icon="down"></i></button>
+          <form class="popup" id="alphabetPanel" hidden>
+            <label for="extra">Additional alphabet symbols</label>
+            <p>Each symbol in the expression is included automatically. Enter extra symbols together, like <code>01</code>. Spaces are ignored.</p>
+            <input id="extra" placeholder="None" autocomplete="off" autocapitalize="none" spellcheck="false">
+            <button type="submit" class="primary">Apply</button>
+          </form>
+        </div>
+        <label class="toggle">Minimize DFA<input type="checkbox" id="minimize" role="switch" checked><span></span></label>
+      </div>
+    </section>
+    <div id="waiting" hidden>Enter a regular expression to see its DFA.</div>
+    <div id="results">
+      <div class="tools">
+        <div class="modes">
+          <button id="quick" aria-pressed="true"><i data-icon="graph"></i>Diagram</button>
+          <button id="learn" aria-pressed="false"><i data-icon="steps"></i>Conversion steps</button>
+        </div>
+        <div class="canvasTools">
+          <div class="zoom">
+            <button id="zoomOut" class="iconBtn" aria-label="Zoom out" title="Zoom out"><i data-icon="minus"></i></button>
+            <span id="scale"></span>
+            <button id="zoomIn" class="iconBtn" aria-label="Zoom in" title="Zoom in"><i data-icon="plus"></i></button>
+            <button id="fit" class="iconBtn" aria-label="Fit diagram" title="Fit diagram"><i data-icon="fit"></i></button>
+          </div>
+          <button id="grid" class="iconBtn" title="Toggle grid" aria-label="Show grid" aria-pressed="true"><i data-icon="grid"></i></button>
+          <button id="expand" class="iconBtn" title="Expand diagram" aria-label="Expand diagram"><i data-icon="expand"></i></button>
+          <button id="download" title="Download SVG" aria-label="Download SVG"><i data-icon="download"></i><span>Export SVG</span></button>
+        </div>
+      </div>
+      <section id="graphCard" aria-label="Diagram canvas">
+        <div id="stages" class="stages" hidden>
+          <button data-stage="nfa"><b>1</b>ε-NFA</button>
+          <button data-stage="dfa"><b>2</b>DFA</button>
+          <button data-stage="min"><b>3</b>Minimize</button>
+        </div>
+        <div class="desk">
+          <div class="board">
+            <div id="surface" aria-label="Diagram. Drag to pan."></div><div id="drawingStatus" role="status"></div>
+          </div>
+        </div>
+        <div class="status"><strong id="machine"></strong><span id="count"></span>
+          <div class="legend"><span><i data-icon="start"></i>Start</span><span><i data-icon="accept"></i>Accepting</span></div>
+        </div>
+      </section>
+      <aside>
+        <div id="learnPanel" hidden></div>
+        <div id="inspect">
+          <section class="box tableCard">
+            <h2><i data-icon="table"></i>Transition table</h2>
+            <div class="scroll"><table id="table" aria-label="Transition table"></table></div>
+          </section>
+          <section class="box tester">
+            <div class="line"><h2><i data-icon="playCircle"></i><label for="word">Test string</label></h2><span id="verdict" role="status"></span></div>
+            <form class="testEntry" id="test"><input id="word" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Empty string (ε)"><button type="submit" class="secondary"><i data-icon="play"></i>Test</button></form>
+            <div id="trace" aria-label="State sequence"></div>
+            <p id="testHint"></p>
+          </section>
+        </div>
+      </aside>
+    </div>
+  </main>
+  <dialog id="guide">
+    <div class="line"><h2>Notation guide</h2><button class="iconBtn close" aria-label="Close guide"><i data-icon="x"></i></button></div>
+    <dl>
+      <dt>a+b, a∪b, a|b</dt><dd>Either a or b</dd>
+      <dt>ab, a·b</dt><dd>a followed by b</dd>
+      <dt>a*</dt><dd>Zero or more a’s</dd>
+      <dt>(ab)*</dt><dd>Repeat the group ab zero or more times</dd>
+      <dt>ε</dt><dd>The empty string</dd>
+      <dt>∅</dt><dd>The empty language</dd>
+      <dt>\+</dt><dd>A literal +. Use a backslash to escape a symbol.</dd>
+    </dl>
+    <p>Each letter or digit is one symbol. Case matters. Spaces in expressions are ignored unless escaped. Star binds first, then concatenation, then union.</p>
+    <p>The DFA reads the entire test string. Leave the field blank to test ε. Select a state in the result to highlight that step, then use the left and right arrow keys to move through the string.</p>
+    <p>The DFA includes every transition over the displayed alphabet, including a trap state when needed. Turn off minimization to see the states from subset construction.</p>
+    <p>Expressions can contain up to 256 characters. Before minimization, the DFA can have up to 512 states and 16,384 transitions. Large diagrams may time out, but the table and tester remain available.</p>
+  </dialog>
+  <dialog id="shareDialog">
+    <div class="line"><h2>Share DFA</h2><button class="close iconBtn" aria-label="Close"><i data-icon="x"></i></button></div>
+    <p>The link includes your expression, alphabet settings, view, and test string.</p>
+    <label for="shareUrl">Link</label>
+    <div class="testEntry"><input id="shareUrl" readonly><button class="primary" id="copy">Copy link</button></div>
+    <p id="copyStatus" role="status"></p>
+  </dialog>
+  <noscript>Enable JavaScript to convert regular expressions.</noscript>
+</body>
+</html>
