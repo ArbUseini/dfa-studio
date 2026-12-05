@@ -57,7 +57,17 @@
     const rules = [];
     const alphabet = [...new Set(blocks.map(b => b.symbol))]
       .sort((a, b) => a.codePointAt(0) - b.codePointAt(0));
-    const seen = new Set();
+    const markers = {};
+    const openings = new Map();
+    // Each input symbol is one code point. Adding a subscript therefore
+    // creates a distinct stack symbol even for Unicode or numeric openings.
+    function newMarker(symbol, variable) {
+      const ordinal = (openings.get(symbol) || 0) + 1;
+      openings.set(symbol, ordinal);
+      if (ordinal === 1) return symbol;
+      const subscript = "ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ"["aehijklmnoprstuvx".indexOf(variable)];
+      return symbol + (subscript || String(ordinal).replace(/\d/g, d => "₀₁₂₃₄₅₆₇₈₉"[d]));
+    }
     function rule(from, to, read, pop = null, push = []) {
       rules.push({ from, to, read, pop, push });
     }
@@ -73,12 +83,12 @@
         rule(i, i, symbol);
         rule(i, i + 1, minOne ? symbol : null, finish);
       } else {
-        const marker = variable.toUpperCase();
-        if (seen.has(variable)) {
-          rule(i, i, symbol, marker);
+        if (markers[variable] !== undefined) {
+          rule(i, i, symbol, markers[variable]);
           rule(i, i + 1, null, finish);
         } else {
-          seen.add(variable);
+          const marker = newMarker(symbol, variable);
+          markers[variable] = marker;
           rule(i, i, symbol, null, [marker]);
           if (!minOne) rule(i, i + 1, null);
           else if (blocks[i + 1].variable === variable) {
@@ -91,7 +101,7 @@
         }
       }
     });
-    return { start: 0, end, size: end + 1, alphabet, rules, bottom };
+    return { start: 0, end, size: end + 1, alphabet, rules, bottom, markers };
   }
 
   const maxSteps = 4096;

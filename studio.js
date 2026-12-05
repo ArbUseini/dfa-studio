@@ -1,6 +1,8 @@
 "use strict";
 const $ = id=>document.getElementById(id);
 const paths = {
+  tape:"M2 8H22V19H2ZM9 8V19M15 8V19M10 3H14L12 6Z",
+  pause:"M8 5V19M16 5V19",
   grid:"M3 3H21V21H3ZM3 9H21M3 15H21M9 3V21M15 3V21",
   stack:"M2 7 12 2 22 7 12 12ZM2 12 12 17 22 12M2 17 12 22 22 17",
   down:"M5 9 12 16 19 9",
@@ -33,7 +35,7 @@ const presets=[
   ["Optional b after a","a(ε+b)","a"],
   ["Pairs of 0 or 1","(00+11)*","0011"]
 ];
-let expr=$("regex"), pushdown=false, pda;
+let expr=$("regex"), mode="dfa", pda, tm;
 const word=$("word"), min=$("minimize");
 let dfa, built, extra="", debounce, selected, tested=false, stage="", construction;
 
@@ -76,18 +78,20 @@ function select(button,to,from) {
 function resetTest() {
   select(null); tested=false;
   stackView.clear();
+  tapeView.clear();
   $("verdict").replaceChildren(); $("trace").replaceChildren();
-  $("testHint").textContent="Leave blank to test the empty string (ε).";
+  $("testHint").textContent=mode==="tm"?"Test a string to see the tape. Leave blank for ε.":"Leave blank to test the empty string (ε).";
 }
 function testWord() {
   resetTest();
   const trace=$("trace"), hint=$("testHint"), verdict=$("verdict");
-  if(!dfa && !pda) return;
+  if(!dfa && !pda && !tm) return;
   if([...word.value].length>512) {
     hint.textContent="Shorten the test string to 512 symbols or fewer.";
     return;
   }
   tested=true;
+  if(tm) {tapeView.test(tm,word.value);return;}
   if(pda) {stackView.test(pda,word.value);return;}
   const columns=new Map(dfa.alphabet.map((symbol,n)=>[symbol,n]));
   function visit(q,prev,step) {
@@ -125,31 +129,47 @@ function testWord() {
 
 function generate(run=false, force=true) {
   clearTimeout(debounce);
-  // Count notation and grammar arrows have no operator meaning in DFA mode.
-  // Carry an in-progress pattern across without losing the caret.
+  // Promote matched counts to the least powerful supported machine. Keep
+  // a manually chosen TM even when two blocks would also fit a PDA.
+  let target=mode;
   const unescaped=expr.value.replace(/\\./gu,"");
-  if(!pushdown && (/\^\s*\{?\s*[a-z]|[ⁿᵐ]|->|→/u.test(unescaped))) {
+  if(mode==="dfa" && (/\^\s*\{?\s*[a-z]|[ⁿᵐ]|->|→/u.test(unescaped))) target="pda";
+  if(target==="pda" && !/→|->/u.test(expr.value)) {
+    try {
+      if(TM.counted(expr.value).marks.length>=3)target="tm";
+    } catch { /* The PDA compiler handles other count patterns. */ }
+  }
+  if(target!==mode) {
     const focus=expr===document.activeElement;
     const {selectionStart,selectionEnd}=expr;
-    drafts.pda={input:expr.value,word:run?word.value:"",run};
-    if(drafts.dfa.input===expr.value)drafts.dfa=draft(presets[0]);
-    changeMode(true,false);
+    drafts[target]={input:expr.value,word:run?word.value:"",run,one:$("one").value};
+    if(drafts[mode].input===expr.value)drafts[mode]=draft(presetLists[mode][0]);
+    changeMode(target,false);
     if(focus) {expr.focus();expr.setSelectionRange(selectionStart,selectionEnd);}
     return;
   }
   built=expr.value;
   resetTest();
   let error="";
-  dfa=pda=construction=null;
-  const grammar=pushdown && /→|->/u.test(built);
-  $("counts").hidden=!pushdown || grammar;
-  $("syntax").hidden=!pushdown;
-  if(pushdown) $("syntax").textContent=grammar?
+  dfa=pda=tm=construction=null;
+  const grammar=mode==="pda" && /→|->/u.test(built);
+  const program=mode==="tm" && /→|->|^\s*(input\s|q[0-9₀-₉]+\s)/mu.test(built);
+  $("counts").hidden=mode==="dfa" || grammar || program;
+  $("syntax").hidden=mode==="dfa";
+  if(mode==="pda") $("syntax").textContent=grammar?
     "Use A–Z for variables, | for alternatives and ε for the empty string. The first rule defines the start variable. Put each rule on a new line.":
     "Use the same exponent for matching counts, or enter a grammar like S → aSb | ε.";
+  if(mode==="tm") {
+    $("inputTitle").textContent=program?"Machine rules":"Language";
+    $("syntax").textContent=program?
+      "Start at q0. Write one rule per line, like q0 a → q1 X R. End in accept or reject. Use □ for blank.":
+      "Match 2–12 distinct symbols in order using the same count. For your own rules, try a program from Examples.";
+    $("pattern").rows=program?5:2;
+  }
   if(built.trim() || force) {
     try {
-      if(pushdown) pda=grammar?Grammar.compile(built):PDA.compile(built,$("one").value==="1");
+      if(mode==="tm") tm=program?TM.program(built):TM.counted(built,$("one").value==="1");
+      else if(mode==="pda") pda=grammar?Grammar.compile(built):PDA.compile(built,$("one").value==="1");
       else {
         construction=stage?DFA.explain(built,extra):null;
         dfa=construction?(min.checked?construction.minimal:construction.dfa):DFA.compile(built,min.checked,extra);
@@ -157,11 +177,18 @@ function generate(run=false, force=true) {
     }
     catch(err) {error=err.message;}
   }
-  const valid=!!(dfa||pda);
+  const valid=!!(dfa||pda||tm);
   $("graphCard").hidden=document.querySelector("aside").hidden=document.querySelector(".canvasTools").hidden=!valid;
   $("waiting").hidden=valid;
-  $("rulesPanel").hidden=!pda;
-  $("waiting").textContent=error?"Correct the input to see its diagram.":pushdown?
+  $("rulesPanel").hidden=!(pda||tm);
+  $("rules").setAttribute("aria-label",tm?"Turing machine transitions":"PDA transitions");
+  $("tmInfo").hidden=$("tmKey").hidden=!tm;
+  $("pdaKey").hidden=!pda;
+  const tagged=Object.values(pda?.markers||{}).filter(m=>[...m].length>1);
+  $("markerNote").hidden=!tagged.length;
+  $("markerNote").textContent=tagged.length?"A subscript keeps separate counts of the same symbol distinct. Each tagged symbol is one stack entry.":"";
+  $("waiting").textContent=error?"Correct the input to see its diagram.":mode==="tm"?
+    "Enter a matched-count pattern or machine rules to build a Turing machine.":mode==="pda"?
     "Enter a pattern or grammar to build a pushdown automaton.":"Enter a regular expression to see its DFA.";
   $("error").hidden=!error;
   $("error").textContent=error;
@@ -170,12 +197,12 @@ function generate(run=false, force=true) {
   $("sigma").textContent=alphabet?"Σ = "+(alphabet.length?"{"+alphabet.join(", ")+"}":"∅"):"Edit";
   $("alphabetBtn").title="Edit alphabet · "+$("sigma").textContent;
   if(!valid) {graph.draw(null);return;}
-  if(!stage && !pda) table();
+  if(!stage && dfa) table();
   // Display the graph before highlighting any run, except for linked lessons.
   if(stage && run) testWord();
   displayView();
   if(run && !stage) testWord();
-  if(dfa) drafts.dfa={input:built,word:word.value,run:tested};
+  drafts[mode]={input:built,word:word.value,run:tested,one:$("one").value};
 }
 function displayView() {
   showSteps.events?.abort();
@@ -185,7 +212,12 @@ function displayView() {
   document.querySelector("aside").scrollTop=0;
   $("stages").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.stage===stage));
   let n;
-  if(pda) {
+  if(tm) {
+    n=tm.size;
+    graph.drawTM(tm);
+    tapeView.rules(tm);
+    $("machine").textContent="TM";
+  } else if(pda) {
     n=pda.size;
     graph.drawPda(pda);
     stackView.rules(pda);
@@ -208,34 +240,45 @@ const pdaPresets=[
   ["Balanced parentheses", "S → (S)S | ε", "(())()"],
   ["Palindromes over a and b", "S → aSa | bSb | a | b | ε", "abbba"]
 ];
-const draft=([,input,word])=>({input,word,run:true});
-const drafts={dfa:draft(presets[0]),pda:draft(pdaPresets[0])};
+const tmPresets=[
+  ["Three equal counts","a^nb^nc^n","aabbcc"],
+  ["Two equal counts","0^n1^n","000111"],
+  ["Four equal counts","a^nb^nc^nd^n","aabbccdd"],
+  ["Program · Flip each bit","input 0 1\nq0 0 → q0 1 R\nq0 1 → q0 0 R\nq0 □ → accept □ S","10110"],
+  ["Program · Add one in binary","input 0 1\nq0 0 → q0 0 R\nq0 1 → q0 1 R\nq0 □ → q1 □ L\nq1 1 → q1 0 L\nq1 0 → accept 1 S\nq1 □ → accept 1 S","111"]
+];
+const presetLists={dfa:presets,pda:pdaPresets,tm:tmPresets};
+const tabs={dfa:"quick",pda:"pdaMode",tm:"tmMode"};
+const draft=([,input,word])=>({input,word,run:true,one:"0"});
+const drafts=Object.fromEntries(Object.entries(presetLists).map(([key,list])=>[key,draft(list[0])]));
 function changeMode(next,save=true,lesson="") {
-  if(save) drafts[pushdown?"pda":"dfa"]={input:expr.value,word:word.value,run:tested};
+  if(save) drafts[mode]={input:expr.value,word:word.value,run:tested,one:$("one").value};
   stage=lesson;
-  pushdown=next;
-  const mode=next?"pda":"dfa";
-  const data=drafts[mode];
-  document.body.classList.toggle("pda",next);
-  $("quick").setAttribute("aria-pressed",!next);
-  $("pdaMode").setAttribute("aria-pressed",next);
-  $("regex").hidden=next;
-  $("pattern").hidden=!next;
-  expr=next?$("pattern"):$("regex");
+  mode=next;
+  const data=drafts[mode], finite=mode==="dfa";
+  for(const [key,id] of Object.entries(tabs)) {
+    document.body.classList.toggle(key,mode===key);
+    $(id).setAttribute("aria-pressed",mode===key);
+  }
+  $("regex").hidden=!finite;
+  $("pattern").hidden=finite;
+  $("pattern").placeholder=mode==="tm"?"a^nb^nc^n":"a^nb^n or S → aSb | ε";
+  $("pattern").rows=2;
+  expr=finite?$("regex"):$("pattern");
   $("inputTitle").htmlFor=expr.id;
-  $("inputTitle").textContent=next?"Language":"Regular expression";
-  $("generateLabel").textContent=next?"Generate PDA":"Generate DFA";
+  $("inputTitle").textContent=finite?"Regular expression":"Language";
+  $("generateLabel").textContent="Generate "+mode.toUpperCase();
   expr.value=data.input;
   word.value=data.word;
+  $("one").value=data.one||"0";
   hidePopup();
-  examples(next?pdaPresets:presets);
+  examples(presetLists[mode]);
   generate(data.run,false);
 }
-$("quick").onclick=()=>changeMode(false);
-$("pdaMode").onclick=()=>changeMode(true);
+for(const [key,id] of Object.entries(tabs))$(id).onclick=()=>changeMode(key);
 $("one").onchange=()=>generate(tested,false);
 $("pattern").onkeydown=e=>{
-  if(e.key==="Enter" && !e.shiftKey && (!/→|->/.test(expr.value)||e.ctrlKey||e.metaKey)){
+  if(e.key==="Enter" && !e.shiftKey && (!/→|->|^\s*input\b/m.test(expr.value)||e.ctrlKey||e.metaKey)){
     e.preventDefault();generate(tested);
   }
 };
@@ -312,17 +355,18 @@ function examples(items) {
   $("examples").replaceChildren();
   for(const [name,expression,sample] of items) {
     const btn=document.createElement("button"),code=document.createElement("code");
-    code.textContent=expression;
+    code.textContent=expression.includes("\n")?expression.split("\n").find(s=>s.includes("→"))+" …":expression;
     btn.append(name,code);
     btn.onclick=()=>{
       expr.value=expression;word.value=sample;
-      if(!pushdown)extra="";
+      if(mode==="dfa")extra="";
       hidePopup(true);generate(true);
     };
     $("examples").append(btn);
   }
 }
 $("expand").onclick=()=>{
+  tapeView.pause();
   const big=$("graphCard").classList.toggle("big");
   $("results").classList.toggle("full",big);
   document.body.style.overflow=big?"hidden":"";
@@ -341,13 +385,13 @@ document.addEventListener("keydown",e=>{
 function loadLink() {
   if($("graphCard").classList.contains("big")) $("expand").click();
   const p=new URLSearchParams(location.hash.slice(1));
-  const next=p.get("mode")==="pda";
-  const lesson=!next && ["nfa","dfa","min"].includes(p.get("stage"))?p.get("stage"):"";
-  const initial=draft((next?pdaPresets:presets)[0]);
+  const next=["tm","pda"].includes(p.get("mode"))?p.get("mode"):"dfa";
+  const lesson=next==="dfa" && ["nfa","dfa","min"].includes(p.get("stage"))?p.get("stage"):"";
+  const initial=draft(presetLists[next][0]);
   min.checked=p.get("min")!=="0";
-  $("one").value=p.get("one")==="1"?"1":"0";
   extra=p.get("extra")??"";
-  drafts[next?"pda":"dfa"]={
+  drafts[next]={
+    one:p.get("one")==="1"?"1":"0",
     input:p.get("re")??initial.input,
     word:p.get("word")??(p.has("re")?"":initial.word),
     run:p.get("run")!=="0"

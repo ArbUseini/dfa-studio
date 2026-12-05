@@ -3,20 +3,22 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Automata · DFA &amp; PDA</title>
-  <meta name="description" content="Build a DFA from a regular expression or a pushdown automaton from a language pattern or grammar. Test strings and follow the stack.">
+  <title>Automata · DFA, PDA &amp; Turing machines</title>
+  <meta name="description" content="Build finite automata, pushdown automata, and Turing machines. Test strings, follow the stack, and watch the tape change one move at a time.">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
   <script defer src="engine.js"></script>
-  <script defer src="graph.js?v=3"></script>
+  <script defer src="graph.js?v=4"></script>
   <script defer src="steps.js"></script>
-  <script defer src="pda.js"></script>
+  <script defer src="pda.js?v=4"></script>
   <script defer src="grammar.js"></script>
   <script defer src="stack.js"></script>
-  <script defer src="studio.js?v=3"></script>
+  <script defer src="tm.js"></script>
+  <script defer src="tape.js"></script>
+  <script defer src="studio.js?v=4"></script>
 </head>
 <body>
-  <main aria-label="Finite and pushdown automata">
+  <main aria-label="Automata and Turing machines">
     <section class="editor" aria-label="Expression editor">
       <div class="box">
         <div class="line"><h2><label id="inputTitle" for="regex">Regular expression</label></h2>
@@ -39,7 +41,9 @@
       <section id="rulesPanel" class="box" hidden>
         <h2><i data-icon="table"></i>Transitions</h2>
         <div class="scroll" id="moves"><table id="rules" aria-label="PDA transitions"></table></div>
-        <div class="key"><code>ε</code><span>Skip this action</span><code>⊥</code><span>Bottom of the stack</span></div>
+        <div id="pdaKey" class="key"><code>ε</code><span>Skip this action</span><code>⊥</code><span>Bottom of the stack</span></div>
+        <p id="markerNote" class="help" hidden></p>
+        <div id="tmKey" class="key" hidden><code>L / R / S</code><span>Left / right / stay</span><code>□</code><span>Blank tape cell</span></div>
       </section>
       <div class="box operators">
         <h2>Operators</h2>
@@ -70,6 +74,7 @@
         <div class="modes" role="group" aria-label="Automaton type">
           <button id="quick" title="Deterministic finite automaton" aria-pressed="true"><i data-icon="graph"></i>DFA</button>
           <button id="pdaMode" title="Pushdown automaton" aria-pressed="false"><i data-icon="stack"></i>PDA</button>
+          <button id="tmMode" title="Turing machine" aria-pressed="false"><i data-icon="tape"></i><span class="tmLong">Turing machine</span><span class="tmShort">TM</span></button>
         </div>
         <div class="canvasTools">
           <div class="zoom">
@@ -89,6 +94,17 @@
           <button data-stage="dfa"><b>2</b>DFA</button>
           <button data-stage="min"><b>3</b>Minimize</button>
         </div>
+        <section id="tapePanel" aria-label="Tape simulator" hidden>
+          <div class="tapeHeading"><h2>Tape</h2><button id="headState" title="Show the head on the tape"></button><output id="tmStep" for="timeline"></output></div>
+          <div id="tapeViewport" tabindex="0" role="region" aria-label="Tape cells"><div id="tape"></div></div>
+          <div class="transport">
+            <button id="tmBack" class="secondary">Previous</button>
+            <button id="tmPlay" class="primary">Play</button>
+            <button id="tmNext" class="secondary">Next</button>
+            <input id="timeline" type="range" min="0" step="1" value="0" aria-label="Tape step">
+          </div>
+          <p id="tmAction" aria-live="polite"></p>
+        </section>
         <div class="desk">
           <div class="board">
             <div id="surface" aria-label="Diagram. Drag to pan."></div><div id="drawingStatus" role="status"></div>
@@ -110,6 +126,13 @@
             <form class="testEntry" id="test"><input id="word" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Empty string (ε)"><button type="submit" class="secondary"><i data-icon="play"></i>Test</button></form>
             <div id="trace" aria-label="State sequence"></div>
             <p id="testHint"></p>
+          </section>
+          <section class="box" id="tmInfo" hidden>
+            <h2><i data-icon="graph"></i>States</h2>
+            <div id="tmStates"></div>
+            <p class="help">If no rule applies, the machine halts and rejects.</p>
+            <h3 id="markTitle">Tape markers</h3><div id="tmMarks"></div>
+            <p class="help">Blue cells differ from the initial tape. Orange shows the cell under the head.</p>
           </section>
           <section class="box" id="stackPanel" hidden>
             <h2><i data-icon="stack"></i>Stack trace</h2>

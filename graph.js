@@ -25,7 +25,10 @@ const graph = (() => {
   const blue = "#5080af", line = "#343e47", green = "#498047";
   const namespace = "http://www.w3.org/2000/svg";
   let svg, worker, timeout, generation = 0, x = 0, y = 0, size = 1, base = 1, drag, step;
-  let prefix, start, type, rules;
+  let prefix, start, type, rules, tm;
+  function tmLabel({read,write,move}) {
+    return `${symbolName(read)} → ${symbolName(write)}, ${move}`;
+  }
   function add(parent,tag,attrs) {
     const e = document.createElementNS(namespace, tag);
     for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
@@ -33,13 +36,15 @@ const graph = (() => {
     return e;
   }
   function node(parent, id, x,y, r, final) {
-    const stroke = final ? green : blue;
-    const name = prefix==="n" ? nfaName(id) : stateName(id);
-    const n = add(parent,"g",{class:"state",id:prefix+id});
-    add(n,"title",{}).textContent = name+(id===start?" · start":"")+(final?" · accepting":"");
-    add(n,"circle",{cx:x,cy:y,r,stroke,"stroke-width":2,fill:final?"#d5e8d4":"#dae8fc"});
+    const reject = tm?.reject===id;
+    const stroke = reject ? "#b54848" : final ? green : blue;
+    const name = tm ? tm.names[id] : prefix==="n" ? nfaName(id) : stateName(id);
+    const n = add(parent,"g",{class:reject?"state rejecting":"state",id:prefix+id});
+    add(n,"title",{}).textContent = name+(id===start?" · start":"")+
+      (final?" · accepting":reject?" · rejecting":"")+(tm?.labels[id]?" · "+tm.labels[id]:"");
+    add(n,"circle",{cx:x,cy:y,r,stroke,"stroke-width":2,fill:reject?"#f8d7d7":final?"#d5e8d4":"#dae8fc"});
     if(final) add(n,"circle",{cx:x,cy:y,r:r-5,stroke,"stroke-width":1.5,fill:"none"});
-    const fs = r * (id<10?.71:id<100?.6:.49);
+    const fs = r * Math.min(id<10?.71:id<100?.6:.49,2.45/name.length);
     add(n,"text",{x,y:y+fs*.23,"font-size":fs,"text-anchor":"middle",fill:"#182736","font-weight":500}).textContent=name;
   }
   function label(parent, x, y, text, rule) {
@@ -87,7 +92,7 @@ const graph = (() => {
     return edges;
   }
 
-  function pdaGroups(machine) {
+  function ruleGroups(machine) {
     const groups=Array.from({length:machine.size},()=>new Map());
     machine.rules.forEach((rule,index)=>{
       const row=groups[rule.from];
@@ -102,7 +107,7 @@ const graph = (() => {
   function linearPda(machine) {
     if(machine.size!==3 || start!==0 || machine.end!==2 ||
        rules.some(({from,to})=>to!==from && to!==from+1)) return null;
-    const groups=pdaGroups(machine);
+    const groups=ruleGroups(machine);
     if(!groups[0].has(1) || !groups[1].has(2)) return null;
     const names=rules.map(pdaLabel);
     const loops=groups.map((group,i)=>group.get(i) || []);
@@ -134,6 +139,73 @@ const graph = (() => {
       }
       node(root,i,c,cy,34,i===machine.end);
     });
+    return root;
+  }
+
+  // Fold the marker search, rewind and final scan into separate rows.
+  // Only use this routing if all actual rules can be placed unambiguously.
+  function countedTM(machine) {
+    const k=machine.marks?.length;
+    if((k!==2 && k!==3) || machine.size!==k+4 || start!==0 ||
+      machine.end!==k+2 || machine.reject!==k+3) return null;
+    const rewind=k, verify=k+1, {end,reject}=machine;
+    const groups=ruleGroups(machine);
+    const labels=rules.map(tmLabel);
+    const skip=groups[0].has(reject);
+    const points=k===3 ? [[142,225],[354,225],[566,225]] : [[142,225],[510,225]];
+    points.push([354,395],[142,130],[142,35],[460,58]);
+    const top=skip?-44:0;
+    const root=add(null,"svg",{viewBox:`0 ${top} ${k===3?630:584} ${446-top}`});
+    const edge=edgePainter(root);
+    let placed=0;
+    function paint(i,j,lx,ly,limit,draw,mask=0) {
+      const ids=groups[i].get(j);
+      if(!ids || ids.length>limit || ids.some(r=>labels[r].length>9)) return;
+      const g=draw(`e${i}_${j}`);
+      if(mask) add(g,"rect",{x:lx-mask,y:ly-11,width:mask*2,height:22,fill:"white"});
+      ids.forEach((id,t)=>label(g,lx,ly+(t-(ids.length-1)/2)*22,labels[id],id));
+      placed+=ids.length;
+    }
+    function straight(i,j,dx=0,dy=0) {
+      const [ax,ay]=points[i], [bx,by]=points[j];
+      const angle=Math.atan2(by-ay,bx-ax);
+      const tx=bx-29*Math.cos(angle), ty=by-29*Math.sin(angle);
+      paint(i,j,(ax+bx)/2+dx,(ay+by)/2+dy,1,
+        id=>edge(id,`M${ax} ${ay} L${tx} ${ty}`,tx,ty,angle*180/Math.PI),
+        ax!==bx && ay!==by ? 18 : 0);
+    }
+    function loop(i,rotate,dx,dy,limit) {
+      const [cx,cy]=points[i];
+      paint(i,i,cx+dx,cy+dy,limit,id=>{
+        const g=edge(id,"M-16 22 C-48 82 48 82 17 25",17,23,-118);
+        for(const shape of g.children) {
+          shape.setAttribute("transform",`translate(${cx} ${cy}) rotate(${rotate}) ${shape.getAttribute("transform") || ""}`);
+        }
+        return g;
+      });
+    }
+    edge("start","M48 225H112",113,225,0);
+    for(let i=1;i<k;i++) {
+      straight(i-1,i,0,-16);
+      straight(i,reject);
+      loop(i,0,0,94,2);
+    }
+    if(k===2) straight(k-1,rewind,-23,25);
+    else straight(k-1,rewind);
+    straight(rewind,0);
+    loop(rewind,74,-134,0,4);
+    straight(0,verify,58,0);
+    straight(verify,end,58,0);
+    loop(verify,-90,129,0,2);
+    if(skip) {
+      paint(0,reject,288,-25,1,id=>edge(id,
+        "M125 205 L75 173 Q60 163 60 146 V-5 Q60 -25 80 -25 H440 Q460 -25 460 -5 V28",460,29,90),52);
+    } else {
+      paint(0,end,57,130,1,id=>edge(id,
+        "M122 206 C34 165 34 95 115 50",117,49,-29),12);
+    }
+    if(placed!==rules.length) return null;
+    points.forEach(([cx,cy],i)=>node(root,i,cx,cy,28,i===end));
     return root;
   }
 
@@ -173,34 +245,35 @@ const graph = (() => {
   }
 
   function layout(d, version) {
-    const isNfa=type==="NFA", isPda=type==="PDA";
-    const accepting=isPda ? Array.from({length:d.size},(_,i)=>i===d.end)
+    const isNfa=type==="NFA";
+    const accepting=rules ? Array.from({length:d.size},(_,i)=>i===d.end)
       : isNfa ? d.states.map((s,i)=>i===d.end) : d.accepting;
-    const groups=isPda ? pdaGroups(d) : null;
+    const groups=rules ? ruleGroups(d) : null;
     const labels = new Map();
     const dot = [`digraph {
-      graph [rankdir=LR, ranksep=${isNfa||isPda?.35:.84}, nodesep=0.5, bgcolor="transparent", pad=0.2]
+      graph [rankdir=LR, ranksep=${type==="DFA"?.84:.35}, nodesep=0.5, bgcolor="transparent", pad=0.2]
       node [fixedsize=true, width=0.92, shape=circle, label=""]
       edge [arrowsize=0.88, penwidth=1.6, color="${line}", fontsize=19, fontname="Courier"]
       begin [shape=point, width=0, style=invis]
       begin -> ${prefix}${start}
     `];
     accepting.forEach((_, from) => {
-      dot.push(`${prefix}${from} [id="v${from}"]`);
-      const targets = isPda ? groups[from] : new Map();
-      if(!isPda) outgoing(d,from).forEach(([dest,ch]) => {
+      const width=tm && tm.names[from].length>=5 ? 1.3 : .92;
+      dot.push(`${prefix}${from} [id="v${from}", width=${width}]`);
+      const targets = groups ? groups[from] : new Map();
+      if(!groups) outgoing(d,from).forEach(([dest,ch]) => {
         if (!targets.has(dest)) targets.set(dest,[]);
         targets.get(dest).push(ch);
       });
       targets.forEach((symbols,to) => {
         const id = `e${from}_${to}`;
         const lines=[];
-        if(isPda) symbols.forEach(index=>lines.push(pdaLabel(rules[index])));
+        if(groups) symbols.forEach(index=>lines.push(tm ? tmLabel(rules[index]) : pdaLabel(rules[index])));
         else for (let j=0; j<symbols.length; j+=5) lines.push(symbols.slice(j,j+5).join(", "));
-        labels.set(id,{lines,ids:isPda ? symbols : []});
+        labels.set(id,{lines,ids:groups ? symbols : []});
         // Only emit sizes into the layout engine. Insert all user text into
         // the finished SVG as text nodes so it cannot become DOT or XML.
-        const wide = isPda ? /[^\x00-\xffε→⊥]/gu : /[^\x00-\xff]/gu;
+        const wide = groups ? /[^\x00-\xffε→⊥□]/gu : /[^\x00-\xff]/gu;
         const space = lines.map(s=>"m".repeat(1+s.replace(wide,"mm").length)).join("\\n");
         dot.push(`${prefix}${from} -> ${prefix}${to} [id="${id}", label="${space}"]`);
       });
@@ -265,10 +338,11 @@ const graph = (() => {
     svg=root;
     svg.setAttribute("font-family","Jet, Consolas, DejaVu Sans Mono, monospace");
     svg.setAttribute("role","img");
-    svg.setAttribute("aria-label",`${type} with start state ${prefix}${start}.`);
+    svg.setAttribute("aria-label",`${type} with start state ${tm ? tm.names[start] : prefix+start}.`);
     add(svg,"style",{}).textContent=`
       .state.active circle{stroke:#d35c05}
       .state.active circle:first-of-type{stroke-width:4.5;fill:#ffe2b8}
+      .state.rejecting.active circle:first-of-type{fill:#f8d7d7}
       .edge.active path{stroke:#d35c05;stroke-width:3}
       .edge.active polygon{fill:#d35c05;stroke:#d35c05}
       .edge.active text:not(.rule),.edge.active text.rule.active{fill:#a33c00;font-weight:700}`;
@@ -306,7 +380,7 @@ const graph = (() => {
   function highlight(to,from) {
     mark(to==null?[]:[to], to==null || from==null ? [] : [[from,to]]);
   }
-  function pdaStep(state,index) {
+  function ruleStep(state,index) {
     const rule=rules?.[index];
     mark(state==null?[]:[state],rule?[[rule.from,rule.to]]:[],rule?index:null);
   }
@@ -369,7 +443,8 @@ const graph = (() => {
     stop(); generation++;
     type=kind;
     prefix=type==="NFA"?"n":"q";
-    rules=type==="PDA"?d?.rules:null;
+    tm=type==="TM"?d:null;
+    rules=d?.rules;
     svg=step=drag=null;
     message.textContent="";
     panel.replaceChildren();
@@ -378,11 +453,11 @@ const graph = (() => {
     el("scale").parentElement.hidden=true;
     if (!d) return;
     start=type==="DFA"?0:d.start;
-    const custom=type==="PDA"?linearPda(d):type==="DFA"?linearGraph(d):foldedNfa(d);
+    const custom=tm?countedTM(d):type==="PDA"?linearPda(d):type==="DFA"?linearGraph(d):foldedNfa(d);
     if (custom) show(custom);
     else layout(d,generation);
   }
   return {draw:d=>render(d,"DFA"), drawNfa:n=>render(n,"NFA"), drawPda:p=>render(p,"PDA"),
-    highlight, mark, pdaStep};
+    drawTM:t=>render(t,"TM"), highlight, mark, pdaStep:ruleStep, tmStep:ruleStep};
 })();
 
