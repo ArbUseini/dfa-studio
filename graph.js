@@ -14,13 +14,18 @@ function symbolName(ch) {
   return ch;
 }
 
+function pdaLabel({read,pop,push}) {
+  const name = symbol => symbol == null ? "ε" : symbolName(symbol);
+  return `${name(read)}, ${name(pop)} → ${push.map(name).join("") || "ε"}`;
+}
+
 const graph = (() => {
   const el = id => document.getElementById(id);
   const panel = el("surface"), message = el("drawingStatus");
   const blue = "#5080af", line = "#343e47", green = "#498047";
   const namespace = "http://www.w3.org/2000/svg";
   let svg, worker, timeout, generation = 0, x = 0, y = 0, size = 1, base = 1, drag, step;
-  let prefix, start;
+  let prefix, start, type, rules;
   function add(parent,tag,attrs) {
     const e = document.createElementNS(namespace, tag);
     for (const [k,v] of Object.entries(attrs)) e.setAttribute(k,v);
@@ -37,10 +42,14 @@ const graph = (() => {
     const fs = r * (id<10?.71:id<100?.6:.49);
     add(n,"text",{x,y:y+fs*.23,"font-size":fs,"text-anchor":"middle",fill:"#182736","font-weight":500}).textContent=name;
   }
-  function label(parent, x, y, text) {
+  function label(parent, x, y, text, rule) {
     const t = add(parent,"text",{x,y:y+5.5,"font-size":18,"text-anchor":"middle",fill:"#202b35","font-weight":500,
       stroke:"white","stroke-width":6,"stroke-linejoin":"round","paint-order":"stroke"});
     t.textContent=text;
+    if(rule!=null) {
+      t.setAttribute("class","rule");
+      t.id="rule"+rule;
+    }
   }
   function edgePainter(root) {
     return function (id, path, tx, ty, angle, ch, lx, ly) {
@@ -48,6 +57,7 @@ const graph = (() => {
       add(parent,"path",{d:path,fill:"none",stroke:line,"stroke-width":1.6});
       add(parent,"polygon",{transform:`translate(${tx} ${ty}) rotate(${angle})`,fill:line,points:"0,0 -11,-5 -11,5"});
       if (ch) label(parent,lx,ly,ch);
+      return parent;
     };
   }
   // For this common three-state topology, nest the two return arcs below the
@@ -75,6 +85,56 @@ const graph = (() => {
     const edges=epsilon.map(to=>[to,"ε"]);
     if(symbol!==undefined) edges.push([target,symbolName(symbol)]);
     return edges;
+  }
+
+  function pdaGroups(machine) {
+    const groups=Array.from({length:machine.size},()=>new Map());
+    machine.rules.forEach((rule,index)=>{
+      const row=groups[rule.from];
+      if(!row.has(rule.to)) row.set(rule.to,[]);
+      row.get(rule.to).push(index);
+    });
+    return groups;
+  }
+
+  // Arrange a three-state pushdown automaton in a row, with a separate
+  // line per stack action and enough space for variable-length pushes.
+  function linearPda(machine) {
+    if(machine.size!==3 || start!==0 || machine.end!==2 ||
+       rules.some(({from,to})=>to!==from && to!==from+1)) return null;
+    const groups=pdaGroups(machine);
+    if(!groups[0].has(1) || !groups[1].has(2)) return null;
+    const names=rules.map(pdaLabel);
+    const loops=groups.map((group,i)=>group.get(i) || []);
+    const links=[groups[0].get(1),groups[1].get(2)];
+    const textWidth=ids=>Math.max(0,...ids.map(i=>12*names[i].replace(/[^\x00-\xffε→⊥]/gu,"mm").length));
+    const widths=loops.map(textWidth);
+    const centers=[Math.max(94,widths[0]/2+12)];
+    links.forEach((ids,i)=>{
+      centers.push(centers[i]+Math.max(190,textWidth(ids)+90,(widths[i]+widths[i+1])/2+24));
+    });
+    const left=Math.min(0,...centers.map((c,i)=>c-widths[i]/2-12));
+    const right=Math.max(centers[2]+52,...centers.map((c,i)=>c+widths[i]/2+12));
+    const maxLoop=Math.max(...loops.map(ids=>ids.length));
+    const cy=maxLoop ? 116+24*(maxLoop-1) : 52;
+    const below=Math.max(52,24*Math.max(...links.map(ids=>ids.length))+16);
+    const root=add(null,"svg",{viewBox:`${left} 0 ${right-left} ${cy+below}`});
+    const edge=edgePainter(root);
+    const stack=(g,ids,x,y)=>ids.forEach((id,j)=>label(g,x,y+24*j,names[id],id));
+    edge("start",`M${centers[0]-80} ${cy} H${centers[0]-36}`,centers[0]-35,cy,0);
+    centers.forEach((c,i)=>{
+      if(loops[i].length) {
+        const loop=edge(`e${i}_${i}`,`M${c-21} ${cy-28} C${c-54} ${cy-96} ${c+54} ${cy-96} ${c+22} ${cy-30}`,c+21,cy-28,116);
+        stack(loop,loops[i],c,cy-96-24*(loops[i].length-1));
+      }
+      if(i<2) {
+        const next=centers[i+1];
+        const link=edge(`e${i}_${i+1}`,`M${c+34} ${cy} H${next-36}`,next-35,cy,0);
+        stack(link,links[i],(c+next)/2,cy+18);
+      }
+      node(root,i,c,cy,34,i===machine.end);
+    });
+    return root;
   }
 
   // A starred two-way choice followed by a chain fits on two rows.
@@ -113,11 +173,13 @@ const graph = (() => {
   }
 
   function layout(d, version) {
-    const isNfa=prefix==="n";
-    const accepting=isNfa ? d.states.map((s,i)=>i===d.end) : d.accepting;
+    const isNfa=type==="NFA", isPda=type==="PDA";
+    const accepting=isPda ? Array.from({length:d.size},(_,i)=>i===d.end)
+      : isNfa ? d.states.map((s,i)=>i===d.end) : d.accepting;
+    const groups=isPda ? pdaGroups(d) : null;
     const labels = new Map();
     const dot = [`digraph {
-      graph [rankdir=LR, ranksep=${isNfa?.35:.84}, nodesep=0.5, bgcolor="transparent", pad=0.2]
+      graph [rankdir=LR, ranksep=${isNfa||isPda?.35:.84}, nodesep=0.5, bgcolor="transparent", pad=0.2]
       node [fixedsize=true, width=0.92, shape=circle, label=""]
       edge [arrowsize=0.88, penwidth=1.6, color="${line}", fontsize=19, fontname="Courier"]
       begin [shape=point, width=0, style=invis]
@@ -125,19 +187,21 @@ const graph = (() => {
     `];
     accepting.forEach((_, from) => {
       dot.push(`${prefix}${from} [id="v${from}"]`);
-      const targets = new Map();
-      outgoing(d,from).forEach(([dest,ch]) => {
+      const targets = isPda ? groups[from] : new Map();
+      if(!isPda) outgoing(d,from).forEach(([dest,ch]) => {
         if (!targets.has(dest)) targets.set(dest,[]);
         targets.get(dest).push(ch);
       });
       targets.forEach((symbols,to) => {
         const id = `e${from}_${to}`;
         const lines=[];
-        for (let j=0; j<symbols.length; j+=5) lines.push(symbols.slice(j,j+5).join(", "));
-        labels.set(id,lines);
+        if(isPda) symbols.forEach(index=>lines.push(pdaLabel(rules[index])));
+        else for (let j=0; j<symbols.length; j+=5) lines.push(symbols.slice(j,j+5).join(", "));
+        labels.set(id,{lines,ids:isPda ? symbols : []});
         // Only emit sizes into the layout engine. Insert all user text into
         // the finished SVG as text nodes so it cannot become DOT or XML.
-        const space = lines.map(s=>"m".repeat(1+s.replace(/[^\x00-\xff]/gu,"mm").length)).join("\\n");
+        const wide = isPda ? /[^\x00-\xffε→⊥]/gu : /[^\x00-\xff]/gu;
+        const space = lines.map(s=>"m".repeat(1+s.replace(wide,"mm").length)).join("\\n");
         dot.push(`${prefix}${from} -> ${prefix}${to} [id="${id}", label="${space}"]`);
       });
     });
@@ -145,7 +209,7 @@ const graph = (() => {
     const fail = () => {
       if (version !== generation) return;
       stop();
-      message.textContent="Couldn’t draw this diagram. Try a smaller expression. The state details remain available.";
+      message.textContent="Couldn’t draw this diagram. Try a smaller input. The state details remain available.";
     };
     function receive(markup) {
       if (version !== generation) return;
@@ -159,10 +223,10 @@ const graph = (() => {
           group.replaceChildren();
           node(group,i,cx,cy,rx,f);
         });
-        for (const [id,lines] of labels) {
+        for (const [id,{lines,ids}] of labels) {
           const g=root.querySelector("#"+id);
           g.querySelectorAll("text").forEach((t,j)=>{
-            label(g,Number(t.getAttribute("x")),Number(t.getAttribute("y"))-6,lines[j]);
+            label(g,Number(t.getAttribute("x")),Number(t.getAttribute("y"))-6,lines[j],ids[j]);
             t.remove();
           });
         }
@@ -201,13 +265,13 @@ const graph = (() => {
     svg=root;
     svg.setAttribute("font-family","Jet, Consolas, DejaVu Sans Mono, monospace");
     svg.setAttribute("role","img");
-    svg.setAttribute("aria-label",`${prefix==="q"?"DFA":"NFA"} with start state ${prefix}${start}.`);
+    svg.setAttribute("aria-label",`${type} with start state ${prefix}${start}.`);
     add(svg,"style",{}).textContent=`
       .state.active circle{stroke:#d35c05}
       .state.active circle:first-of-type{stroke-width:4.5;fill:#ffe2b8}
       .edge.active path{stroke:#d35c05;stroke-width:3}
       .edge.active polygon{fill:#d35c05;stroke:#d35c05}
-      .edge.active text{fill:#a33c00;font-weight:700}`;
+      .edge.active text:not(.rule),.edge.active text.rule.active{fill:#a33c00;font-weight:700}`;
     panel.replaceChildren(svg);
     message.textContent="";
     el("download").disabled=false;
@@ -242,15 +306,20 @@ const graph = (() => {
   function highlight(to,from) {
     mark(to==null?[]:[to], to==null || from==null ? [] : [[from,to]]);
   }
-  function mark(states=[],edges=[]) {
-    step=[states,edges];
+  function pdaStep(state,index) {
+    const rule=rules?.[index];
+    mark(state==null?[]:[state],rule?[[rule.from,rule.to]]:[],rule?index:null);
+  }
+  function mark(states=[],edges=[],rule=null) {
+    step=[states,edges,rule];
     if (!svg) return;
     svg.querySelectorAll(".active").forEach(item=>item.classList.remove("active"));
     for(const i of states) svg.querySelector("#"+prefix+i)?.classList.add("active");
     for(const [from,to] of edges) svg.querySelector(`#e${from}_${to}`)?.classList.add("active");
+    if(rule!=null) svg.querySelector("#rule"+rule)?.classList.add("active");
     // Focus the selected states when panned or zoomed in. Keep the existing
     // scale unless the selection itself is larger than the viewport.
-    const bounds=Array.from(svg.querySelectorAll(states.length?".state.active":".edge.active"),
+    const bounds=Array.from(svg.querySelectorAll(states.length?".state.active, text.rule.active":".edge.active"),
       item=>item.getBoundingClientRect());
     const area=panel.getBoundingClientRect();
     if(!bounds.length || area.width<32 || area.height<32) return;
@@ -293,24 +362,27 @@ const graph = (() => {
     copy.querySelectorAll(".active").forEach(item=>item.classList.remove("active"));
     const link=document.createElement("a");
     link.href=URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(copy)],{type:"image/svg+xml"}));
-    link.download=prefix==="n"?"nfa.svg":"dfa.svg";link.click();
+    link.download=type.toLowerCase()+".svg";link.click();
     setTimeout(()=>URL.revokeObjectURL(link.href),1000);
   };
   function render(d,kind) {
     stop(); generation++;
-    prefix=kind;
+    type=kind;
+    prefix=type==="NFA"?"n":"q";
+    rules=type==="PDA"?d?.rules:null;
     svg=step=drag=null;
     message.textContent="";
     panel.replaceChildren();
-    panel.setAttribute("aria-label",(kind==="q"?"DFA":"NFA")+" diagram. Drag to pan.");
+    panel.setAttribute("aria-label",type+" diagram. Drag to pan.");
     el("download").disabled=true;
     el("scale").parentElement.hidden=true;
     if (!d) return;
-    start=kind==="q"?0:d.start;
-    const custom=kind==="q"?linearGraph(d):foldedNfa(d);
+    start=type==="DFA"?0:d.start;
+    const custom=type==="PDA"?linearPda(d):type==="DFA"?linearGraph(d):foldedNfa(d);
     if (custom) show(custom);
     else layout(d,generation);
   }
-  return {draw:d=>render(d,"q"), drawNfa:n=>render(n,"n"), highlight, mark};
+  return {draw:d=>render(d,"DFA"), drawNfa:n=>render(n,"NFA"), drawPda:p=>render(p,"PDA"),
+    highlight, mark, pdaStep};
 })();
 

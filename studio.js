@@ -2,9 +2,6 @@
 const $ = id=>document.getElementById(id);
 const paths = {
   grid:"M3 3H21V21H3ZM3 9H21M3 15H21M9 3V21M15 3V21",
-  steps:"M3 5h3v3H3zM10 6.5H21M3 11h3v3H3zM10 12.5H21M3 17h3v3H3zM10 18.5H21",
-  book:"M12 6Q8 3 2 5V20Q8 18 12 21Q16 18 22 20V5Q16 3 12 6V21",
-  link:"M10 13a5 5 0 0 0 7 .5l3-3a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7-.5l-3 3a5 5 0 0 0 7 7l2-2",
   stack:"M2 7 12 2 22 7 12 12ZM2 12 12 17 22 12M2 17 12 22 22 17",
   down:"M5 9 12 16 19 9",
   x:"M6 6 18 18M18 6 6 18",
@@ -36,7 +33,8 @@ const presets=[
   ["Optional b after a","a(ε+b)","a"],
   ["Pairs of 0 or 1","(00+11)*","0011"]
 ];
-const expr=$("regex"), word=$("word"), min=$("minimize");
+let expr=$("regex"), pushdown=false, pda;
+const word=$("word"), min=$("minimize");
 let dfa, built, extra="", debounce, selected, tested=false, stage="", construction;
 
 function table() {
@@ -77,18 +75,20 @@ function select(button,to,from) {
 }
 function resetTest() {
   select(null); tested=false;
+  stackView.clear();
   $("verdict").replaceChildren(); $("trace").replaceChildren();
   $("testHint").textContent="Leave blank to test the empty string (ε).";
 }
 function testWord() {
   resetTest();
   const trace=$("trace"), hint=$("testHint"), verdict=$("verdict");
-  if(!dfa) return;
+  if(!dfa && !pda) return;
   if([...word.value].length>512) {
     hint.textContent="Shorten the test string to 512 symbols or fewer.";
     return;
   }
   tested=true;
+  if(pda) {stackView.test(pda,word.value);return;}
   const columns=new Map(dfa.alphabet.map((symbol,n)=>[symbol,n]));
   function visit(q,prev,step) {
     const btn=document.createElement("button");
@@ -125,41 +125,72 @@ function testWord() {
 
 function generate(run=false, force=true) {
   clearTimeout(debounce);
+  // Count notation and grammar arrows have no operator meaning in DFA mode.
+  // Carry an in-progress pattern across without losing the caret.
+  const unescaped=expr.value.replace(/\\./gu,"");
+  if(!pushdown && (/\^\s*\{?\s*[a-z]|[ⁿᵐ]|->|→/u.test(unescaped))) {
+    const focus=expr===document.activeElement;
+    const {selectionStart,selectionEnd}=expr;
+    drafts.pda={input:expr.value,word:run?word.value:"",run};
+    if(drafts.dfa.input===expr.value)drafts.dfa=draft(presets[0]);
+    changeMode(true,false);
+    if(focus) {expr.focus();expr.setSelectionRange(selectionStart,selectionEnd);}
+    return;
+  }
   built=expr.value;
   resetTest();
   let error="";
-  dfa=null;
+  dfa=pda=construction=null;
+  const grammar=pushdown && /→|->/u.test(built);
+  $("counts").hidden=!pushdown || grammar;
+  $("syntax").hidden=!pushdown;
+  if(pushdown) $("syntax").textContent=grammar?
+    "Use A–Z for variables, | for alternatives and ε for the empty string. The first rule defines the start variable. Put each rule on a new line.":
+    "Use the same exponent for matching counts, or enter a grammar like S → aSb | ε.";
   if(built.trim() || force) {
     try {
-      construction=stage?DFA.explain(built,extra):null;
-      dfa=construction?(min.checked?construction.minimal:construction.dfa):DFA.compile(built,min.checked,extra);
+      if(pushdown) pda=grammar?Grammar.compile(built):PDA.compile(built,$("one").value==="1");
+      else {
+        construction=stage?DFA.explain(built,extra):null;
+        dfa=construction?(min.checked?construction.minimal:construction.dfa):DFA.compile(built,min.checked,extra);
+      }
     }
     catch(err) {error=err.message;}
   }
-  $("results").hidden=!dfa;
-  $("waiting").hidden=!!dfa;
-  $("waiting").textContent=error?"Correct the expression or alphabet to see its DFA.":"Enter a regular expression to see its DFA.";
+  const valid=!!(dfa||pda);
+  $("graphCard").hidden=document.querySelector("aside").hidden=document.querySelector(".canvasTools").hidden=!valid;
+  $("waiting").hidden=valid;
+  $("rulesPanel").hidden=!pda;
+  $("waiting").textContent=error?"Correct the input to see its diagram.":pushdown?
+    "Enter a pattern or grammar to build a pushdown automaton.":"Enter a regular expression to see its DFA.";
   $("error").hidden=!error;
   $("error").textContent=error;
   expr.setAttribute("aria-invalid",String(!!error));
   const alphabet=dfa?.alphabet.map(symbolName);
   $("sigma").textContent=alphabet?"Σ = "+(alphabet.length?"{"+alphabet.join(", ")+"}":"∅"):"Edit";
   $("alphabetBtn").title="Edit alphabet · "+$("sigma").textContent;
-  if(!dfa) {graph.draw(null);return;}
-  if(!stage) table();
-  if(run) testWord();
+  if(!valid) {graph.draw(null);return;}
+  if(!stage && !pda) table();
+  // Display the graph before highlighting any run, except for linked lessons.
+  if(stage && run) testWord();
   displayView();
+  if(run && !stage) testWord();
+  if(dfa) drafts.dfa={input:built,word:word.value,run:tested};
 }
 function displayView() {
   showSteps.events?.abort();
-  $("quick").setAttribute("aria-pressed",!stage);
-  $("learn").setAttribute("aria-pressed",!!stage);
+
   $("stages").hidden=$("learnPanel").hidden=!stage;
   $("inspect").hidden=min.parentElement.hidden=!!stage;
   document.querySelector("aside").scrollTop=0;
   $("stages").querySelectorAll("button").forEach(b=>b.setAttribute("aria-pressed",b.dataset.stage===stage));
   let n;
-  if(stage) {
+  if(pda) {
+    n=pda.size;
+    graph.drawPda(pda);
+    stackView.rules(pda);
+    $("machine").textContent="PDA";
+  } else if(stage) {
     n=showSteps(stage,construction);
   } else {
     $("learnPanel").replaceChildren();
@@ -169,8 +200,45 @@ function displayView() {
   }
   $("count").textContent=n===1?"1 state":n+" states";
 }
-$("quick").onclick=()=>{stage="";generate(tested);};
-$("learn").onclick=()=>{if(!stage){stage="nfa";generate(tested);}};
+const pdaPresets=[
+  ["Equal counts", "a^nb^n", "aabb"],
+  ["A separator in the middle", "a^ncb^n", "aacbb"],
+  ["Nested pairs", "a^nb^mc^md^n", "abbbcccd"],
+  ["Equal counts as a grammar", "S → aSb | ε", "aabb"],
+  ["Balanced parentheses", "S → (S)S | ε", "(())()"],
+  ["Palindromes over a and b", "S → aSa | bSb | a | b | ε", "abbba"]
+];
+const draft=([,input,word])=>({input,word,run:true});
+const drafts={dfa:draft(presets[0]),pda:draft(pdaPresets[0])};
+function changeMode(next,save=true,lesson="") {
+  if(save) drafts[pushdown?"pda":"dfa"]={input:expr.value,word:word.value,run:tested};
+  stage=lesson;
+  pushdown=next;
+  const mode=next?"pda":"dfa";
+  const data=drafts[mode];
+  document.body.classList.toggle("pda",next);
+  $("quick").setAttribute("aria-pressed",!next);
+  $("pdaMode").setAttribute("aria-pressed",next);
+  $("regex").hidden=next;
+  $("pattern").hidden=!next;
+  expr=next?$("pattern"):$("regex");
+  $("inputTitle").htmlFor=expr.id;
+  $("inputTitle").textContent=next?"Language":"Regular expression";
+  $("generateLabel").textContent=next?"Generate PDA":"Generate DFA";
+  expr.value=data.input;
+  word.value=data.word;
+  hidePopup();
+  examples(next?pdaPresets:presets);
+  generate(data.run,false);
+}
+$("quick").onclick=()=>changeMode(false);
+$("pdaMode").onclick=()=>changeMode(true);
+$("one").onchange=()=>generate(tested,false);
+$("pattern").onkeydown=e=>{
+  if(e.key==="Enter" && !e.shiftKey && (!/→|->/.test(expr.value)||e.ctrlKey||e.metaKey)){
+    e.preventDefault();generate(tested);
+  }
+};
 function setStage(key) {
   stage=key;
   if(expr.value!==built || !construction) generate(tested);
@@ -184,7 +252,7 @@ $("grid").onclick=()=>{
 };
 $("convert").onsubmit=e=>{e.preventDefault();generate(tested);};
 min.onchange=()=>generate(tested,false);
-expr.oninput=()=>{
+$("pattern").oninput=$("regex").oninput=()=>{
   clearTimeout(debounce);
   if(!stage) resetTest();
   debounce=setTimeout(()=>generate(false,false),380);
@@ -240,21 +308,25 @@ $("alphabetPanel").onsubmit=e=>{
   extra=$("extra").value;
   hidePopup(true);generate(tested);
 };
-for(const [name,expression,sample] of presets) {
-  const btn=document.createElement("button"),code=document.createElement("code");
-  code.textContent=expression;
-  btn.append(name,code);
-  btn.onclick=()=>{
-    expr.value=expression;word.value=sample;extra="";
-    hidePopup(true);generate(true);
-  };
-  $("examples").append(btn);
+function examples(items) {
+  $("examples").replaceChildren();
+  for(const [name,expression,sample] of items) {
+    const btn=document.createElement("button"),code=document.createElement("code");
+    code.textContent=expression;
+    btn.append(name,code);
+    btn.onclick=()=>{
+      expr.value=expression;word.value=sample;
+      if(!pushdown)extra="";
+      hidePopup(true);generate(true);
+    };
+    $("examples").append(btn);
+  }
 }
 $("expand").onclick=()=>{
   const big=$("graphCard").classList.toggle("big");
   $("results").classList.toggle("full",big);
   document.body.style.overflow=big?"hidden":"";
-  document.querySelectorAll("header,.editor,aside").forEach(elem=>elem.inert=big);
+  document.querySelectorAll(".editor,aside").forEach(elem=>elem.inert=big);
   const btn=$("expand");
   btn.title=big?"Restore diagram":"Expand diagram";
   btn.setAttribute("aria-label",btn.title);
@@ -266,39 +338,21 @@ document.addEventListener("keydown",e=>{
     if($("graphCard").classList.contains("big")) $("expand").click();
   }
 });
-$("guideBtn").onclick=()=>$("guide").showModal();
-document.querySelectorAll(".close").forEach(btn=>btn.onclick=()=>btn.closest("dialog").close());
-$("share").onclick=()=>{
-  if(expr.value!==built || !dfa) generate();
-  if(!dfa) {expr.focus();return;}
-  if([...word.value].length>512) {testWord();word.focus();return;}
-  const url=new URL(location.href);
-  url.search="";
-  url.hash=new URLSearchParams({re:built,extra,min:min.checked?"1":"0",word:word.value,run:tested?"1":"0",stage}).toString();
-  $("shareUrl").value=url.href;
-  $("copyStatus").textContent="";
-  $("shareDialog").showModal();
-  $("shareUrl").select();
-};
-$("copy").onclick=async()=>{
-  try {
-    await navigator.clipboard.writeText($("shareUrl").value);
-    $("copyStatus").textContent="Copied to clipboard.";
-  } catch {
-    $("shareUrl").select();
-    $("copyStatus").textContent="Use your device’s Copy command to copy the selected link.";
-  }
-};
 function loadLink() {
   if($("graphCard").classList.contains("big")) $("expand").click();
   const p=new URLSearchParams(location.hash.slice(1));
-  stage=["nfa","dfa","min"].includes(p.get("stage"))?p.get("stage"):"";
-  expr.value=p.get("re")??presets[0][1];
+  const next=p.get("mode")==="pda";
+  const lesson=!next && ["nfa","dfa","min"].includes(p.get("stage"))?p.get("stage"):"";
+  const initial=draft((next?pdaPresets:presets)[0]);
   min.checked=p.get("min")!=="0";
-  word.value=p.get("word")??(p.has("re")?"":presets[0][2]);
+  $("one").value=p.get("one")==="1"?"1":"0";
   extra=p.get("extra")??"";
-  generate(p.get("run")!=="0");
+  drafts[next?"pda":"dfa"]={
+    input:p.get("re")??initial.input,
+    word:p.get("word")??(p.has("re")?"":initial.word),
+    run:p.get("run")!=="0"
+  };
+  changeMode(next,false,lesson);
 }
 window.onhashchange=loadLink;
 loadLink();
-

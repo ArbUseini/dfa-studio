@@ -3,34 +3,44 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>DFA Studio · Regular expression to DFA</title>
-  <meta name="description" content="Convert a regular expression to a DFA. Explore the ε-NFA, subset construction and state merges, then trace test strings.">
+  <title>Automata · DFA &amp; PDA</title>
+  <meta name="description" content="Build a DFA from a regular expression or a pushdown automaton from a language pattern or grammar. Test strings and follow the stack.">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=3">
   <script defer src="engine.js"></script>
-  <script defer src="graph.js"></script>
+  <script defer src="graph.js?v=3"></script>
   <script defer src="steps.js"></script>
-  <script defer src="studio.js"></script>
+  <script defer src="pda.js"></script>
+  <script defer src="grammar.js"></script>
+  <script defer src="stack.js"></script>
+  <script defer src="studio.js?v=3"></script>
 </head>
 <body>
-  <header>
-    <h1><img src="mark.svg" alt="" width="36" height="36">DFA Studio</h1>
-    <nav><button id="guideBtn" aria-label="Notation guide"><i data-icon="book"></i><span>Notation guide</span></button>
-      <button id="share" class="primary"><i data-icon="link"></i>Share</button></nav>
-  </header>
-  <main>
+  <main aria-label="Finite and pushdown automata">
     <section class="editor" aria-label="Expression editor">
       <div class="box">
-        <div class="line"><h2><label for="regex">Regular expression</label></h2>
+        <div class="line"><h2><label id="inputTitle" for="regex">Regular expression</label></h2>
           <div class="anchor"><button id="examplesBtn" aria-controls="examples" aria-expanded="false">Examples<i data-icon="down"></i></button>
             <div class="popup" id="examples" hidden></div></div>
         </div>
         <form id="convert">
-          <div class="expression"><input id="regex" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. (a+b)*ab" aria-describedby="error"><button class="iconBtn" type="button" id="clear" aria-label="Clear expression" title="Clear expression"><i data-icon="x"></i></button></div>
-          <button class="primary" type="submit"><i data-icon="graph"></i>Generate DFA</button>
+          <div class="expression"><input id="regex" type="text" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. (a+b)*ab" aria-describedby="error">
+            <textarea id="pattern" rows="2" aria-describedby="error" autocapitalize="none" spellcheck="false" placeholder="a^nb^n or S → aSb | ε" hidden></textarea>
+            <button class="iconBtn" type="button" id="clear" aria-label="Clear expression" title="Clear expression"><i data-icon="x"></i></button></div>
+          <button class="primary" type="submit"><i data-icon="graph"></i><span id="generateLabel">Generate DFA</span></button>
         </form>
+        <div id="counts" hidden>
+          <label for="one">Minimum count</label>
+          <div class="choose"><select id="one"><option value="0">0</option><option value="1">1</option></select></div>
+        </div>
+        <p class="help" id="syntax" hidden></p>
         <p id="error" class="error" role="alert" hidden></p>
       </div>
+      <section id="rulesPanel" class="box" hidden>
+        <h2><i data-icon="table"></i>Transitions</h2>
+        <div class="scroll" id="moves"><table id="rules" aria-label="PDA transitions"></table></div>
+        <div class="key"><code>ε</code><span>Skip this action</span><code>⊥</code><span>Bottom of the stack</span></div>
+      </section>
       <div class="box operators">
         <h2>Operators</h2>
         <div id="keys" aria-label="Insert notation">
@@ -57,9 +67,9 @@
     <div id="waiting" hidden>Enter a regular expression to see its DFA.</div>
     <div id="results">
       <div class="tools">
-        <div class="modes">
-          <button id="quick" aria-pressed="true"><i data-icon="graph"></i>Diagram</button>
-          <button id="learn" aria-pressed="false"><i data-icon="steps"></i>Conversion steps</button>
+        <div class="modes" role="group" aria-label="Automaton type">
+          <button id="quick" title="Deterministic finite automaton" aria-pressed="true"><i data-icon="graph"></i>DFA</button>
+          <button id="pdaMode" title="Pushdown automaton" aria-pressed="false"><i data-icon="stack"></i>PDA</button>
         </div>
         <div class="canvasTools">
           <div class="zoom">
@@ -101,33 +111,18 @@
             <div id="trace" aria-label="State sequence"></div>
             <p id="testHint"></p>
           </section>
+          <section class="box" id="stackPanel" hidden>
+            <h2><i data-icon="stack"></i>Stack trace</h2>
+            <div id="history" class="stackRows">
+              <div class="traceHeader"><span>State</span><span>Read</span><span>Stack (top first)</span></div>
+            </div>
+            <div class="pager"><button class="secondary" id="back">Previous</button><span id="position"></span><button class="secondary" id="forward">Next</button></div>
+            <div id="action" aria-live="polite"></div>
+          </section>
         </div>
       </aside>
     </div>
   </main>
-  <dialog id="guide">
-    <div class="line"><h2>Notation guide</h2><button class="iconBtn close" aria-label="Close guide"><i data-icon="x"></i></button></div>
-    <dl>
-      <dt>a+b, a∪b, a|b</dt><dd>Either a or b</dd>
-      <dt>ab, a·b</dt><dd>a followed by b</dd>
-      <dt>a*</dt><dd>Zero or more a’s</dd>
-      <dt>(ab)*</dt><dd>Repeat the group ab zero or more times</dd>
-      <dt>ε</dt><dd>The empty string</dd>
-      <dt>∅</dt><dd>The empty language</dd>
-      <dt>\+</dt><dd>A literal +. Use a backslash to escape a symbol.</dd>
-    </dl>
-    <p>Each letter or digit is one symbol. Case matters. Spaces in expressions are ignored unless escaped. Star binds first, then concatenation, then union.</p>
-    <p>The DFA reads the entire test string. Leave the field blank to test ε. Select a state in the result to highlight that step, then use the left and right arrow keys to move through the string.</p>
-    <p>The DFA includes every transition over the displayed alphabet, including a trap state when needed. Turn off minimization to see the states from subset construction.</p>
-    <p>Expressions can contain up to 256 characters. Before minimization, the DFA can have up to 512 states and 16,384 transitions. Large diagrams may time out, but the table and tester remain available.</p>
-  </dialog>
-  <dialog id="shareDialog">
-    <div class="line"><h2>Share DFA</h2><button class="close iconBtn" aria-label="Close"><i data-icon="x"></i></button></div>
-    <p>The link includes your expression, alphabet settings, view, and test string.</p>
-    <label for="shareUrl">Link</label>
-    <div class="testEntry"><input id="shareUrl" readonly><button class="primary" id="copy">Copy link</button></div>
-    <p id="copyStatus" role="status"></p>
-  </dialog>
-  <noscript>Enable JavaScript to convert regular expressions.</noscript>
+  <noscript>Enable JavaScript to build and test automata.</noscript>
 </body>
 </html>
