@@ -4,19 +4,25 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Automata · DFA, PDA &amp; Turing machines</title>
-  <meta name="description" content="Build finite automata, pushdown automata, and Turing machines. Test strings, follow the stack, and watch the tape change one move at a time.">
+  <meta name="description" content="Build finite automata, pushdown automata, and Turing machines. Check your own diagram or grammar, test strings and trace each move.">
   <link rel="icon" href="mark.svg">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="check.css">
   <script defer src="engine.js"></script>
-  <script defer src="graph.js?v=5"></script>
+  <script defer src="graph.js?v=6"></script>
   <script defer src="steps.js"></script>
   <script defer src="pattern.js"></script>
-  <script defer src="pda.js?v=5"></script>
+  <script defer src="pda.js?v=6"></script>
   <script defer src="grammar.js"></script>
-  <script defer src="stack.js?v=5"></script>
-  <script defer src="tm.js?v=5"></script>
+  <script defer src="stack.js?v=6"></script>
+  <script defer src="tm.js?v=6"></script>
   <script defer src="tape.js"></script>
-  <script defer src="studio.js?v=5"></script>
+  <script defer src="cfg.js"></script>
+  <script defer src="check-model.js"></script>
+  <script defer src="manual-cfg.js"></script>
+  <script defer src="scan.js"></script>
+  <script defer src="check.js"></script>
+  <script defer src="studio.js?v=6"></script>
 </head>
 <body>
   <main aria-label="Automata and Turing machines">
@@ -36,6 +42,7 @@
           <label for="one">Minimum per variable</label>
           <div class="choose"><select id="one"><option value="0">0</option><option value="1">1</option></select></div>
         </div>
+        <button id="viewGrammar" class="secondary" hidden>Show grammar</button>
         <p class="help" id="syntax" hidden></p>
         <p id="error" class="error" role="alert" hidden></p>
       </div>
@@ -69,6 +76,47 @@
         <label class="toggle">Minimize DFA<input type="checkbox" id="minimize" role="switch" checked><span></span></label>
       </div>
     </section>
+    <section id="target" aria-label="Language to check" hidden>
+      <form id="checkForm" class="box">
+        <label for="answerKind">Check my</label>
+        <div class="choose"><select id="answerKind">
+          <option value="finite">Finite automaton</option>
+          <option value="grammar">Grammar</option>
+          <option value="pda">Pushdown automaton</option>
+          <option value="tm">Turing machine</option>
+        </select></div>
+        <div id="refOptions">
+          <label for="refKind">Check against</label>
+          <div class="choose"><select id="refKind">
+            <option value="regex">Regular expression</option>
+            <option value="pattern">Language pattern</option>
+            <option value="grammar">Reference grammar</option>
+            <option value="syntax">Syntax only</option>
+          </select></div>
+        </div>
+        <label id="refLabel" for="reference">Regular expression</label>
+        <textarea id="reference" rows="2" spellcheck="false" autocapitalize="none" aria-label="Target language">a*b</textarea>
+        <label class="choose" id="checkMin">Minimum per variable<select id="refOne"><option>0</option><option>1</option></select></label>
+        <label class="line" id="checkBound">Search length<input id="bound" type="number" min="0" max="64" value="6"></label>
+        <p class="help" id="scope"></p>
+        <button class="primary" id="compare"><i data-icon="check"></i>Check answer</button>
+      </form>
+      <section class="box" id="importPhoto">
+        <h2>From a photo</h2>
+        <div class="buttons">
+          <button id="upload" class="secondary"><i data-icon="image"></i>Upload</button>
+          <button id="camera" class="secondary"><i data-icon="camera"></i>Camera</button>
+        </div>
+        <input id="uploadFile" type="file" hidden accept="image/png,image/jpeg,image/webp,image/bmp">
+        <input id="mobileCapture" type="file" hidden capture="environment" accept="image/*">
+        <p class="help">Enter the regex first to help read labels. Use dark ink on light paper. Review the suggested states and arrows. Photos stay on your device.</p>
+        <p class="help" id="scanStatus" role="status"></p>
+        <div id="reviewPhoto" hidden>
+          <button id="undoPhoto" class="smallBtn">Undo import</button>
+          <label><input id="confirmed" type="checkbox">I checked the start, accepting states and labeled arrows against my photo.</label>
+        </div>
+      </section>
+    </section>
     <div id="waiting" hidden>Enter a regular expression to see its DFA.</div>
     <div id="results">
       <div class="tools">
@@ -76,6 +124,7 @@
           <button id="quick" title="Deterministic finite automaton" aria-pressed="true"><i data-icon="graph"></i>DFA</button>
           <button id="pdaMode" title="Pushdown automaton" aria-pressed="false"><i data-icon="stack"></i>PDA</button>
           <button id="tmMode" title="Turing machine" aria-pressed="false"><i data-icon="tape"></i><span class="tmLong">Turing machine</span><span class="tmShort">TM</span></button>
+          <button id="checkMode" title="Check an automaton or grammar" aria-pressed="false"><i data-icon="checkBox"></i>Check</button>
         </div>
         <div class="canvasTools">
           <div class="zoom">
@@ -106,6 +155,15 @@
           </div>
           <p id="tmAction" aria-live="polite"></p>
         </section>
+        <div id="comparison" hidden>
+          <section id="report" aria-live="polite" hidden></section>
+          <div id="previews" role="group" aria-label="Preview">
+            <button data-preview="photo" hidden>Photo</button>
+            <button data-preview="solution">Your automaton</button>
+            <button data-preview="regex">Regex DFA</button>
+          </div>
+          <p id="photoHelp" class="help" hidden>Tap a missed circle to add it. Use the numbered badges in the editor.</p>
+        </div>
         <div class="desk">
           <div class="board">
             <div id="surface" aria-label="Diagram. Drag to pan."></div><div id="drawingStatus" role="status"></div>
@@ -116,6 +174,28 @@
         </div>
       </section>
       <aside>
+        <section id="answer" hidden>
+          <div id="rows">
+            <div class="box">
+              <div class="line"><h2>States</h2><button id="newAnswer" class="smallBtn">Start over</button></div>
+              <div id="stateRows" class="checkRows"></div>
+              <button id="addState" class="smallBtn"><i data-icon="plus"></i>Add state</button><button id="undoReset" class="smallBtn" hidden>Undo reset</button>
+            </div>
+            <div class="box">
+              <h2>Transitions</h2>
+              <div id="edgeRows" class="checkRows"></div>
+              <button id="addEdge" class="smallBtn"><i data-icon="plus"></i>Add transition</button>
+              <p class="help">Enter one symbol, a list like a,b or ε for a move without input. Multiple destinations are allowed. Missing moves reject.</p>
+            </div>
+          </div>
+          <div id="written" class="box" hidden>
+            <h2><label for="source" id="sourceTitle">Your grammar</label></h2>
+            <textarea id="source" spellcheck="false" autocapitalize="none" rows="7"></textarea>
+            <p id="format" class="help"></p>
+            <button id="customGrammar" class="secondary" hidden>Show grammar</button>
+          </div>
+          <div id="mobileCheck"><button type="submit" form="checkForm" class="primary">Check answer</button></div>
+        </section>
         <div id="learnPanel" hidden></div>
         <div id="inspect">
           <section class="box tableCard">
@@ -148,6 +228,20 @@
       </aside>
     </div>
   </main>
+  <dialog id="grammarDialog" aria-labelledby="grammarTitle">
+    <div class="line"><h2 id="grammarTitle">Context-free grammar</h2><button class="iconBtn closeDialog" aria-label="Close"><i data-icon="x"></i></button></div>
+    <p class="help" id="grammarIntro"></p>
+    <pre id="productions"></pre>
+    <p class="help">The first rule gives the start variable. Use | to choose an alternative and ε to finish without adding a symbol.</p>
+    <p class="help" id="grammarLimit"></p>
+    <div class="buttons"><button id="copyGrammar" class="secondary">Copy grammar</button><button id="sendGrammar" class="primary">Open in Check</button></div>
+  </dialog>
+  <dialog id="cameraDialog" aria-labelledby="camTitle">
+    <div class="line"><h2 id="camTitle">Photograph the diagram</h2><button class="iconBtn closeDialog" aria-label="Close camera"><i data-icon="x"></i></button></div>
+    <video id="video" playsinline autoplay muted></video>
+    <p id="camHint" role="status">Keep the whole diagram in view.</p>
+    <div class="buttons"><button id="pickPhoto" class="secondary">Choose photo</button><button id="capture" class="primary">Take photo</button></div>
+  </dialog>
   <noscript>Enable JavaScript to build and test automata.</noscript>
 </body>
 </html>

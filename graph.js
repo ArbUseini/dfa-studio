@@ -128,6 +128,7 @@ const graph = (() => {
   }
 
   function outgoing(machine, from) {
+    if(type==="FA")return machine.edges.filter(e=>e.from===from).map(e=>[e.to,e.symbol===null?"ε":symbolName(e.symbol)]);
     if (prefix==="q") return machine.transitions[from].map((to,i)=>[to,symbolName(machine.alphabet[i])]);
     const {epsilon, symbol, target}=machine.states[from];
     const edges=epsilon.map(to=>[to,"ε"]);
@@ -542,11 +543,39 @@ const graph = (() => {
     el("scale").parentElement.hidden=true;
     if (!d) return;
     start=type==="DFA"?0:d.start;
-    const custom=tm?countedTM(d):type==="PDA"?linearPda(d):type==="DFA"?linearGraph(d):foldedNfa(d);
+    const custom=tm?countedTM(d):type==="PDA"?linearPda(d):type==="DFA"?linearGraph(d):type==="NFA"?foldedNfa(d):null;
     if (custom) show(custom);
     else layout(d,generation);
   }
-  return {draw:d=>render(d,"DFA"), drawNfa:n=>render(n,"NFA"), drawPda:p=>render(p,"PDA"),
+  function photo(source,states,first) {
+    if(type!=="Photo" || svg?.source!==source) {
+      render(null,"Photo");
+      const {width,height}=source;
+      const root=add(null,"svg",{viewBox:"0 0 "+width+" "+height});
+      add(root,"image",{href:source.url,width,height});
+      root.source=source;
+      start=first;
+      show(root);
+      el("download").disabled=true;
+    }
+    svg.setAttribute("aria-label","Your photo with suggested state numbers.");
+    svg.querySelector(".markers")?.remove();
+    const markers=add(svg,"g",{class:"markers"});
+    const font=Math.max(source.width/40,source.height/36);
+    states.forEach((s,i)=>{
+      if(s.x==null)return;
+      const color=s.final?"#266427":"#194f96";
+      const item=add(markers,"g",{"data-state":i});
+      add(item,"circle",{cx:s.x,cy:s.y,r:s.r,stroke:color,fill:color,"fill-opacity":.1,
+        "stroke-width":2,"stroke-dasharray":"7 4","vector-effect":"non-scaling-stroke"});
+      const w=font*(i<10?2.1:2.8);
+      const x=Math.max(w/2,Math.min(source.width-w/2,s.x));
+      const y=Math.max(font*.75,s.y-s.r*.88);
+      add(item,"rect",{x:x-w/2,y:y-.7*font,width:w,height:1.4*font,fill:color,rx:font*.2});
+      add(item,"text",{x,y:y+.28*font,"text-anchor":"middle","font-size":font,fill:"white"}).textContent=stateName(i);
+    });
+  }
+  return {photo, drawFinite:f=>render(f,"FA"), draw:d=>render(d,"DFA"), drawNfa:n=>render(n,"NFA"), drawPda:p=>render(p,"PDA"),
     drawTM:t=>render(t,"TM"), highlight, mark, pdaStep:ruleStep, tmStep:ruleStep};
 })();
 

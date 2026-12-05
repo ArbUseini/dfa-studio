@@ -236,5 +236,5 @@
     return result(best, false, reason);
   }
 
-  globalThis.PDA = { compile, run };
+  globalThis.PDA = { compile, run, phasesFor };
 })();

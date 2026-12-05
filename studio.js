@@ -1,6 +1,9 @@
 "use strict";
 const $ = id=>document.getElementById(id);
 const paths = {
+  camera:"M2 7H7L9 4H15L17 7H22V20H2ZM16 13A4 4 0 1 1 8 13 4 4 0 1 1 16 13",
+  image:"M3 3H21V21H3ZM3 16L9 10L14 15L17 12L21 16M16 7h.1",
+  checkBox:"M20 13V21H3V4H16M8 11L12 15L22 4",
   tape:"M2 8H22V19H2ZM9 8V19M15 8V19M10 3H14L12 6Z",
   pause:"M8 5V19M16 5V19",
   grid:"M3 3H21V21H3ZM3 9H21M3 15H21M9 3V21M15 3V21",
@@ -214,6 +217,7 @@ function generate(run=false, force=true) {
   $("graphCard").hidden=document.querySelector("aside").hidden=document.querySelector(".canvasTools").hidden=!valid;
   $("waiting").hidden=valid;
   $("rulesPanel").hidden=!(pda||tm);
+  $("viewGrammar").hidden=!pda;
   $("rules").setAttribute("aria-label",tm?"Turing machine transitions":"PDA transitions");
   $("tmInfo").hidden=$("tmKey").hidden=!tm;
   $("pdaKey").hidden=!pda;
@@ -287,17 +291,23 @@ const tmPresets=[
   ["Program · Add one in binary","input 0 1\nq0 0 → q0 0 R\nq0 1 → q0 1 R\nq0 □ → q1 □ L\nq1 1 → q1 0 L\nq1 0 → accept 1 S\nq1 □ → accept 1 S","111"]
 ];
 const presetLists={dfa:presets,pda:pdaPresets,tm:tmPresets};
-const tabs={dfa:"quick",pda:"pdaMode",tm:"tmMode"};
+const tabs={dfa:"quick",pda:"pdaMode",tm:"tmMode",check:"checkMode"};
 const draft=([,input,word])=>({input,word,run:true,one:"0"});
 const drafts=Object.fromEntries(Object.entries(presetLists).map(([key,list])=>[key,draft(list[0])]));
 function changeMode(next,save=true,lesson="") {
-  if(save) drafts[mode]={input:expr.value,word:word.value,run:tested,one:$("one").value};
+  clearTimeout(debounce);
+  if(mode==="check")checkView.leave();
+  else if(save)drafts[mode]={input:expr.value,word:word.value,run:tested,one:$("one").value};
   stage=lesson;
   mode=next;
   const data=drafts[mode], finite=mode==="dfa";
   for(const [key,id] of Object.entries(tabs)) {
     document.body.classList.toggle(key,mode===key);
     $(id).setAttribute("aria-pressed",mode===key);
+  }
+  if(mode==="check") {
+    hidePopup();resetTest();showSteps.events?.abort();
+    checkView.enter();return;
   }
   $("regex").hidden=!finite;
   $("pattern").hidden=finite;
@@ -409,7 +419,7 @@ $("expand").onclick=()=>{
   const big=$("graphCard").classList.toggle("big");
   $("results").classList.toggle("full",big);
   document.body.style.overflow=big?"hidden":"";
-  document.querySelectorAll(".editor,aside").forEach(elem=>elem.inert=big);
+  document.querySelectorAll(".editor,aside,#target").forEach(elem=>elem.inert=big);
   const btn=$("expand");
   btn.title=big?"Restore diagram":"Expand diagram";
   btn.setAttribute("aria-label",btn.title);
@@ -424,6 +434,7 @@ document.addEventListener("keydown",e=>{
 function loadLink() {
   if($("graphCard").classList.contains("big")) $("expand").click();
   const p=new URLSearchParams(location.hash.slice(1));
+  if(p.get("mode")==="check") {changeMode("check",false);return;}
   const next=["tm","pda"].includes(p.get("mode"))?p.get("mode"):"dfa";
   const lesson=next==="dfa" && ["nfa","dfa","min"].includes(p.get("stage"))?p.get("stage"):"";
   const initial=draft(presetLists[next][0]);

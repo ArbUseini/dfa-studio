@@ -1,0 +1,100 @@
+.check .editor,.check #inspect{display:none}
+#target{grid-area:editor;min-height:0;min-width:0;overflow:auto;border-right:1px solid #c6cbd3}
+#checkMode{margin-left:5px}
+#checkForm>label,#refOptions>label{display:flex;font-weight:600;font-size:.94rem}
+#refLabel,#refOptions,.checkRows{margin-top:16px}
+#target .choose{margin-top:6px}
+#target .choose select{width:100%;font:400 .94rem "Segoe UI",system-ui;padding-block:9px}
+#checkForm #checkMin,#checkBound{justify-content:space-between;align-items:center;font-size:.91rem;margin-top:12px}
+#target #refOne,#bound{width:68px;min-width:0;flex:none;font:500 .91rem var(--mono);padding-block:5px}
+#bound{padding-inline:8px}
+#reference,#source{display:block;width:100%;margin:9px 0 0;padding:10px;max-height:50vh;border:1px solid #b9bfc8;border-radius:5px;resize:vertical;min-height:48px;background:white;color:var(--ink);font:400 1rem/1.55 var(--mono)}
+#reference:focus,#source:focus{outline:1px solid var(--blue);border-color:var(--blue)}
+#compare,#mobileCheck button,#viewGrammar{width:100%;margin-top:15px;padding:10px}
+#viewGrammar,#customGrammar{padding:6px}
+#customGrammar{width:100%;margin-top:12px}
+.buttons,.frames{display:flex;align-items:center;gap:8px;margin-top:13px}
+.buttons button{flex:1;padding-inline:8px}
+.smallBtn{font-weight:550;color:var(--blue);padding:5px 7px}
+.smallBtn i{width:15px}
+#undoPhoto{padding-left:0}
+#scanStatus:empty,#grammarLimit:empty{display:none}
+#reviewPhoto label{display:flex;align-items:flex-start;gap:8px;padding:10px;background:#fff3e1;color:#6f330a;border:1px solid #f0c994;font-size:.9rem;cursor:pointer}
+.check input:is([type=checkbox],[type=radio]){width:18px;height:18px;flex:none;accent-color:var(--blue);cursor:pointer;margin:0}
+#reviewPhoto input{margin-top:2px}
+.checkRows{border:1px solid var(--line);border-radius:5px;overflow:auto}
+.checkRows>div{display:grid;align-items:center;padding:5px;gap:4px;text-align:center}
+.checkRows>div+div{border-top:1px solid #e3e6eb}
+#stateRows{max-height:29vh}
+#edgeRows{max-height:48vh}
+#stateRows>div{justify-items:center;grid-template-columns:1fr 1fr 1.3fr 28px}
+#edgeRows>div{grid-template-columns:minmax(65px,1fr) minmax(44px,1fr) minmax(65px,1fr) 28px}
+#stateRows code{font-weight:550;color:#135393}
+#stateRows>div:has(input[type=checkbox]:checked) code{color:var(--green)}
+.checkRows .rowTitle{position:sticky;top:0;background:#f4f6f9;color:#414e5e;font-size:.875rem;z-index:1;font-weight:550;padding-block:8px}
+.checkRows .iconBtn{color:var(--sub);width:28px;height:30px}
+.checkRows .iconBtn:hover{color:#a4281c}
+#edgeRows input,#edgeRows select{min-width:0;width:100%;height:36px;font:400 .96rem var(--mono);padding:3px 5px;border-color:#c4cbd5;text-align:center}
+#edgeRows select{padding-right:20px}
+#edgeRows .choose{margin:0}
+#edgeRows .choose:after{right:9px}
+#edgeRows input:placeholder-shown{background:#fff6e5}
+.checkRows+.smallBtn{margin-top:8px}
+.check #source{font-size:.95rem}
+.check #answer .box{border-bottom:1px solid var(--line)}
+.check #answer #written,.check #answer .box:last-child{border-bottom:0}
+#comparison{background:white}
+#previews{display:flex;justify-content:center;gap:6px;padding:7px 6px;border-bottom:1px solid var(--line)}
+#previews button{padding:5px 11px;font-weight:550}
+#photoHelp{text-align:center;margin:0;padding:5px}
+#surface:has(.markers){cursor:crosshair}
+.markers [data-state]{cursor:pointer}
+#report{padding:13px 18px;max-height:36vh;overflow:auto;border-bottom:1px solid var(--line);box-shadow:inset 4px 0 #ba6304}
+#report h2{font-size:1.05rem;color:#874315}
+#report p{font-size:.935rem;margin-top:6px;overflow-wrap:anywhere}
+#report:is([data-status=different],[data-status=error]){box-shadow:inset 4px 0 #b73c2e}
+#report:is([data-status=different],[data-status=error]) h2{color:#a42b1d}
+#report:is([data-status=equivalent],[data-status=valid]){box-shadow:inset 4px 0 #32834b}
+#report:is([data-status=equivalent],[data-status=valid]) h2{color:#1e6935}
+.exampleWord{margin-top:6px;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.exampleWord strong{font-size:.91rem;font-weight:550}
+.exampleWord code{padding:3px 8px;border-radius:4px;background:#feeee7;color:#842719;max-height:92px;overflow:auto;overflow-wrap:anywhere}
+.frames{flex-wrap:wrap;font-size:.9rem;color:var(--sub)}
+.frames button{padding:4px 10px}
+.frames span:last-child{font-family:var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.full #comparison,#mobileCheck{display:none}
+dialog{color:var(--ink);border:1px solid #bcc3cd;border-radius:8px;box-shadow:0 14px 72px #202c4633;padding:20px;width:min(530px,94vw);max-height:90dvh;overflow:auto}
+dialog::backdrop{background:#1d2a405c}
+dialog p{overflow-wrap:anywhere}
+#productions{font:500 1.05rem/1.8 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:43vh;overflow:auto;background:#f1f5fb;color:#144675;padding:15px;border:1px solid var(--line);border-radius:5px}
+#video{display:block;max-height:52dvh;width:100%;background:#202735;margin-block:14px}
+@media(max-width:1040px){
+ #target{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr);border:0;border-bottom:1px solid var(--line);align-items:center}
+ #target:has(#importPhoto[hidden]){display:block}
+ #target .box{border:0}
+ #target:has(#importPhoto[hidden]) #checkForm{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 20px}
+ #checkForm>label:first-child{grid-area:1/1}#checkForm>div:first-of-type{grid-area:2/1;margin-top:0}
+ #refOptions{margin:0;grid-area:1/2/3/3}
+ #viewGrammar{width:auto;margin-right:8px}
+ :is(.pda,.tm) #viewGrammar:not([hidden])+#syntax{display:inline}
+ #checkMode{margin:0}
+ .modes button{min-width:0;padding-inline:9px}
+ .tmShort{display:inline}.tmLong{display:none}
+}
+@media(max-width:760px){
+ #target,#target:has(#importPhoto[hidden]) #checkForm{display:block}
+ #refOptions,#refLabel{margin-top:9px}
+ #target .box{padding-block:12px}
+ #importPhoto{background:#f6f8fb}
+ #mobileCheck{display:block;margin:0 18px 20px}
+ #mobileCheck button{margin:0}
+ #report{max-height:55vh}
+ #previews{gap:0}
+ #previews button{padding-inline:7px}
+ .checkRows{margin-top:10px}
+ .tools{justify-content:center}
+ .modes{width:auto}
+ .modes button{min-width:0;padding:7px 9px;gap:5px}
+}
+@media(max-width:365px){.modes{gap:1px}.modes button{padding-inline:8px}.modes button i{width:15px}dialog{padding:14px}}
+
